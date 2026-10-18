@@ -79,8 +79,42 @@ right=1.5cm
 	\end{titlepage}
 	
 	\section{Modelling}
+	\subsection{Column Generation Problem}
+	The idea is to generate patterns (columns) that pack trapezoids into a bin. New patterns are produced from the dual prices of the current restricted master problem, by searching for columns with negative reduced cost.
+	
+	We begin with an RMP holding a small initial set of patterns — for instance one pattern per trapezoid, or a heuristic packing such as the first x trapezoids in order.
+	
+	We solve the LP relaxation of the RMP, then solve the pricing subproblem for columns of negative reduced cost. If any exist, we add them and repeat; when none exists, the solution is optimal for the full LP relaxation. If that solution is fractional, we branch, and since branching alters the dual prices, column generation is re-run at each node of the search tree. This combination of column generation and branch-and-bound is called branch-and-price.
+	
+	There can be multiple of the same trapezoids but multiplicity is unlikely and we may assume that each trapezoids occurs only once in the following example.
+	
+	\noindent \textbf{Trapezoids:} A, B, C, D, ...
+	
+	\noindent \textbf{Patterns:}
+	
+	\begin{align*}
+		x_1 &\quad A + B + D &\quad \text{A pattern with only trapezoids A, B and C (1 of each)} \\
+		x_2 &\quad C + D
+		x_3 &\quad ...
+	\end{align*}
+	
+	\noindent \textbf{Objective function:}
+	
+	\[\min x1 + x2 + x3 + ... \qquad \text{Minimize amount of patterns equal minimize amount of bins}\]
+	
+	\noindent \textbf{Constraints:}
+	
+	\begin{align*}
+		x_1 + x_{...} &\quad \ge 1 &\quad \text{For trapezoid A, 1 should represent the multiplicity of trapezoid A} \\
+		x_2 + x_{...} &\quad \ge 1 &\quad \text{...} \\
+		x_3 + x_2 + x_{...} &\quad \ge 1 &\quad \text{...} \\
+	\end{align*}
+		
+	\subsection{Integer Problem}
+	This is not in the scope of this project but I wanted to try and make a modelling of the problem without the 'column generation constraint'.
 	
 	\noindent\textbf{Parameters:}
+	
 	\begin{align*}
 		\beta     &\quad \text{list of bins } 1,\dots,n \\
 		\alpha    &\quad \text{list of trapezoids } 1,\dots,n \\
@@ -90,20 +124,19 @@ right=1.5cm
 		W         &\quad \text{size of a bin} \\
 		m_j       &\quad \text{index of the last element in bin j}
 	\end{align*}
+	
 	\textit{(Assumption: one trapezoid per bin initially)}
 	
-	\vspace{1em}
-	
 	\noindent\textbf{Decision Variables:}
+	
 	\begin{align*}
 		x_{ij} &\in \{0,1\} && \text{trapezoid } i \text{ assigned to bin } j \\
 		s_j    &\in \{0,1\} && \text{bin } j \text{ is used} \\
 		z_{ij} &\in \{0,1\} && \text{flip trapezoid } i \text{ in bin } j
 	\end{align*}
 	
-	\vspace{1em}
-	
 	\noindent\textbf{Objective Function:}
+	
 	\begin{equation*}
 		\min \sum_{j=1}^{n} s_j \quad \text{(minimize number of used bins)}
 	\end{equation*}
