@@ -88,27 +88,63 @@ right=1.5cm
 	
 	There can be multiple of the same trapezoids but multiplicity is unlikely and we may assume that each trapezoids occurs only once in the following example.
 	
-	\noindent \textbf{Trapezoids:} A, B, C, D, ...
+	\noindent \textbf{Trapezoids:} 
+	
+	\begin{align*}
+			T &\quad \{t_1, t_2, ...\} &\quad \text{A set of trapezoids}\\
+			t_z &\quad \{X_z, Y_z, C_z\} &\quad \text{Dimensions of a trapezoid z}
+			W &\quad &\quad \textbf{Length of a bin}
+	\end{align*}
+
 	
 	\noindent \textbf{Patterns:}
 	
 	\begin{align*}
-		x_1 &\quad A + B + D &\quad \text{A pattern with only trapezoids A, B and C (1 of each)} \\
-		x_2 &\quad C + D
-		x_3 &\quad ...
+		x_1 &\quad t_1 + t_2 + t_3 &\quad \text{A pattern with only trapezoids A, B and C (1 of each)} \\
+		x_2 &\quad t_2 + t_3 \\
+		x_3 &\quad ... \\
+		\\
+		X &\quad \{x_1, x_2, ...\} &\quad \text{A set of patterns} \\
+	\end{align*}
+	
+	\noindent \textbf{Variables:}
+	
+	\begin{align*}
+		m_{i,j,z} &\quad \{0,1\} &\quad \text{Does pattern i have trapezoid j on position z} \\
+		n_i &\quad \{0,1\} &\quad \text{Is pattern i empty or not} \\
+		f_j &\quad \{0,1\} &\quad \text{Is trapezoid j flipped yes or no}
 	\end{align*}
 	
 	\noindent \textbf{Objective function:}
+
 	
-	\[\min x1 + x2 + x3 + ... \qquad \text{Minimize amount of patterns equal minimize amount of bins}\]
+	\[\min \sum_{i=1}^{|X|}n_i\ \qquad \text{Minimize amount of patterns equals minimize amount of bins}\]
 	
 	\noindent \textbf{Constraints:}
 	
+	There is only one trapezoid $t_z$
 	\begin{align*}
 		x_1 + x_{...} &\quad \ge 1 &\quad \text{For trapezoid A, 1 should represent the multiplicity of trapezoid A} \\
 		x_2 + x_{...} &\quad \ge 1 &\quad \text{...} \\
 		x_3 + x_2 + x_{...} &\quad \ge 1 &\quad \text{...} \\
 	\end{align*}
+	
+	Each trapezoid should have correct dimensions
+	
+	\begin{align*}
+		 X_i, Y_i, C_i &\quad \ge 0 &\quad \forall i \in T \\
+		X_i + Y_i + C_i &\quad \le W &\quad \forall i \in T
+	\end{align*}
+	
+	No two trapezoids on the same position in the same pattern?
+	
+	Trapezoids in a pattern cannot exceed length of a bin
+	
+	
+	
+	
+	
+	
 		
 	\subsection{Integer Problem}
 	This is not in the scope of this project but I wanted to try and make a modelling of the problem without the 'column generation constraint'.
