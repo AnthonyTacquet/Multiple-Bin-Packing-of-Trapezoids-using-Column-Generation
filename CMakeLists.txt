@@ -14,4 +14,5 @@ add_executable(Multiple_Bin_Packing_of_Trapezoids_using_Column_Generation
         src/logic/pattern.hpp
         src/logic/trapezoid.cpp
         src/logic/trapezoid.hpp
-        src/main.cpp)
+        src/main.cpp
+        src/data/reader.cpp)

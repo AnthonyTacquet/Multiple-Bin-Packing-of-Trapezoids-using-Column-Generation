@@ -17,3 +17,7 @@ double trapezoid::getY() const {
 }
 
 double trapezoid::getC() const { return C; }
+
+std::ostream& operator << (std::ostream &os, const trapezoid &s) {
+  return os << "X: " << s.X << "; Y: " << s.Y << "; C: " << s.C;
+}

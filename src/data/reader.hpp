@@ -6,7 +6,7 @@
 struct reader {
   std::vector<trapezoid> trapezoids;
 
-  void readFile(std::string filename);
+  void readFile(const std::string& filename);
 
-  std::vector<trapezoid> getTrapezoids();
+  const std::vector<trapezoid>& getTrapezoids() const;
 };

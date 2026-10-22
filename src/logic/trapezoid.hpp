@@ -1,4 +1,5 @@
 #pragma once
+#include <ostream>
 
 struct trapezoid {
   double X;
@@ -17,3 +18,5 @@ struct trapezoid {
 
   double getC() const;
 };
+
+std::ostream& operator <<(std::ostream& stream, const trapezoid& trapezoid);
