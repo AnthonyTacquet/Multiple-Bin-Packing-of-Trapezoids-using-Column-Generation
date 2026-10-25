@@ -1,7 +1,7 @@
 \documentclass[a4paper,11pt]{article}
 \usepackage[utf8]{inputenc}
 \usepackage[T1]{fontenc}
-\usepackage[dutch]{babel}
+\usepackage[english]{babel}
 \usepackage{csquotes}
 \usepackage{fancyhdr}
 \usepackage[version=4]{mhchem}
@@ -10,6 +10,7 @@
 \usepackage{diagbox}
 \usepackage{multirow}
 \usepackage{listings}
+\usepackage{comment}
 \usepackage{balance}
 \usepackage{xcolor}
 \usepackage{svg}
@@ -78,8 +79,7 @@ right=1.5cm
 		\thispagestyle{empty}
 	\end{titlepage}
 	
-	\section{Modelling}
-	\subsection{Column Generation Problem}
+	\section{Column Generation Problem Model}
 	The idea is to generate patterns (columns) that pack trapezoids into a bin. New patterns are produced from the dual prices of the current restricted master problem, by searching for columns with negative reduced cost.
 	
 	We begin with an RMP holding a small initial set of patterns — for instance one pattern per trapezoid, or a heuristic packing such as the first x trapezoids in order.
@@ -92,59 +92,105 @@ right=1.5cm
 	
 	\begin{align*}
 			T &\quad \{t_1, t_2, ...\} &\quad \text{A set of trapezoids}\\
-			t_z &\quad \{X_z, Y_z, C_z\} &\quad \text{Dimensions of a trapezoid z}
-			W &\quad &\quad \textbf{Length of a bin}
+			t_z &\quad \{X_z, Y_z, C_z\} &\quad \text{Dimensions of a trapezoid z} \\
+			W &\quad &\quad \text{Length of a bin}
 	\end{align*}
 
-	
-	\noindent \textbf{Patterns:}
-	
-	\begin{align*}
-		x_1 &\quad t_1 + t_2 + t_3 &\quad \text{A pattern with only trapezoids A, B and C (1 of each)} \\
-		x_2 &\quad t_2 + t_3 \\
-		x_3 &\quad ... \\
-		\\
-		X &\quad \{x_1, x_2, ...\} &\quad \text{A set of patterns} \\
-	\end{align*}
-	
-	\noindent \textbf{Variables:}
-	
-	\begin{align*}
-		m_{i,j,z} &\quad \{0,1\} &\quad \text{Does pattern i have trapezoid j on position z} \\
-		n_i &\quad \{0,1\} &\quad \text{Is pattern i empty or not} \\
-		f_j &\quad \{0,1\} &\quad \text{Is trapezoid j flipped yes or no}
-	\end{align*}
-	
-	\noindent \textbf{Objective function:}
-
-	
-	\[\min \sum_{i=1}^{|X|}n_i\ \qquad \text{Minimize amount of patterns equals minimize amount of bins}\]
-	
-	\noindent \textbf{Constraints:}
-	
-	There is only one trapezoid $t_z$
-	\begin{align*}
-		x_1 + x_{...} &\quad \ge 1 &\quad \text{For trapezoid A, 1 should represent the multiplicity of trapezoid A} \\
-		x_2 + x_{...} &\quad \ge 1 &\quad \text{...} \\
-		x_3 + x_2 + x_{...} &\quad \ge 1 &\quad \text{...} \\
-	\end{align*}
+	\noindent \textbf{Parameters:}
 	
 	Each trapezoid should have correct dimensions
 	
 	\begin{align*}
-		 X_i, Y_i, C_i &\quad \ge 0 &\quad \forall i \in T \\
+		X_i, Y_i, C_i &\quad \ge 0 &\quad \forall i \in T \\
 		X_i + Y_i + C_i &\quad \le W &\quad \forall i \in T
 	\end{align*}
 	
-	No two trapezoids on the same position in the same pattern?
+	\subsection{Master problem}
 	
-	Trapezoids in a pattern cannot exceed length of a bin
+	Let $K$ be the set of patterns generated so far, and $a_{ik} \in \{0,1\}$ indicate whether trapezoid $i$ is in pattern $k$
+	(e.g.\ $k=1$ with $t_1+t_2+t_3$ has $a_{1,1}=a_{2,1}=a_{3,1}=1$).
+	
+	\noindent \textbf{Objective function:}
+	\[\min \sum_{k \in K} x_k \qquad x_k \ge 0 \]
+	
+	\noindent \textbf{Constraints:}
+	\[\sum_{k \in K} a_{ik}\, x_k \;\ge\; 1 \qquad \forall i \in T \]
+	
+	\subsection{Pricing problem}
+	One bin, dual prices $\pi_i$ from the RMP
+	
+	\noindent \textbf{Parameters:}
+	\begin{align*}
+		t_i &\quad \{v^l_i,\, v^r_i\} &\quad \text{Two variants of $t_i$: $v^l_i$ is unflipped ($l=X_i$, $r=Y_i$), $v^r_i$ is flipped ($l=Y_i$, $r=X_i$)} \\
+		0 &\quad & \text{Split item with $l_0 = r_0 = 0$ (start and end of the sequence)} \\
+		d_{vw} &\quad \max(r_v,\, l_w) & \text{Length consumed by placing $w$ directly after $v$} \\
+	\end{align*}
+	
+	\noindent \textbf{Variables:}
+	\begin{align*}
+		z_{v} &\quad \{0,1\} & \text{Is variant $v$ selected} \\
+		y_{v,w} &\quad \{0,1\} & \text{Is variant $v$ directly followed by variant $w$} \\
+		p_v &\quad \geq 0 & \text{Position of $v$ in the sequence (subtour elimination)}
+	\end{align*}
+	
+	\noindent \textbf{Sets:}
+	
+	Set $V_T$ containing all items except the split item, and $V$ containing all:
+	\[V_T = \{v^l_i, v^r_i : i \in T\}, \qquad V = V_T \cup \{0\}\]
+	
+	A is a set of allowed arcs ($v$ and $w$ are not of the same trapezoid):
+	\[A = \{(v,w) : v \in V_T,\ w \in V_T,\ \text{trap}(v) \neq \text{trap}(w)\} \cup \{(0,v) : v \in V_T\} \cup \{(v,0) : v \in V_T\}\]
+	
+	\noindent \textbf{Objective:}
+	
+	Maximize the dual prices:
+	\[
+	\max \sum_{i \in T} \pi_i \left( z_{v^l_i} + z_{v^r_i} \right)
+	\]
+	
+	\noindent \textbf{Constraints:}
+	
+	Only one variant or none at all:
+	\[z_{v^l_i} + z_{v^r_i} \leq 1 \qquad \forall i \in T \]
+	
+	A variant $v$ can only be FOLLOWED by one other variant w, or none at all:
+	\[\sum_{w:(v,w)\in A} y_{v,w} = z_v \qquad \forall v \in V_T \]
+	
+	A variant v can only be PRECEDED by one other variant w, or none at all:
+	
+	\[\sum_{w:(w,v)\in A} y_{w,v} = z_v \qquad \forall v \in V_T \]
+	
+	One variant should be connected to the split item, for both left and right side of the split:
+	
+	\[\sum_{v \neq 0} y_{0,v} = 1, \qquad \sum_{v \neq 0} y_{v,0} = 1 \]
+	
+	The size of the variants in a bin should not exceed the size of the bin:
+	
+	\[\sum_{i \in T} C_i \left( z_{v^l_i} + z_{v^r_i} \right) + \sum_{(v,w)\in A} d_{vw}\, y_{v,w} \leq W \]
+	
+	If $w$ directly follows $v$ ($y_{v,w}=1$), then $p_w \geq p_v + 1$; otherwise the constraint is inactive.
+	
+	Let $M = |T|$ (the longest possible sequence). Positions satisfy $1 \le p_v \le M$.
+	
+	\[
+	p_w \;\geq\; p_v + 1 - M\,(1 - y_{v,w}) \qquad \forall (v,w) \in A,\ v,w \neq 0
+	\]
+	
+		
+	A pattern is added to the RMP when its reduced cost
+	$1 - \sum_i \pi_i (z_{v^l_i}+z_{v^r_i}) < 0$, with coefficient $a_i = z_{v^l_i} + z_{v^r_i}$.
+	If the pricing problem, solved to optimality, finds no such pattern, the current RMP solution is
+	optimal for the LP relaxation of the full master problem (with all feasible patterns).
+	Its value is then a lower bound on the number of bins.
 	
 	
 	
 	
 	
 	
+	
+	
+	\iffalse
 		
 	\subsection{Integer Problem}
 	This is not in the scope of this project but I wanted to try and make a modelling of the problem without the 'column generation constraint'.
@@ -209,6 +255,8 @@ right=1.5cm
 		\sum_{i=1}^{m_j} x_{i,j} \ge s_j 
 		\qquad \forall\, j \in \beta
 	\end{equation*}
+	
+	\fi
 	
 	%%\nocite{*}
 	%%\printbibliography[heading=none]
