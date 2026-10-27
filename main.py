@@ -7,21 +7,25 @@ from trapezoid import Trapezoid
 prob = LpProblem("RMP", LpMinimize)
 
 # Important, start id from 0, important for the constraints and such
-trap_0 = Trapezoid(0, 6, 2, 3, 0)
-trap_1 = Trapezoid(1, 4, 1, 1, 1)
+trap_0 = Trapezoid(0, 0, 6, 2, 3, 0)
+trap_1 = Trapezoid(1, 1, 4, 1, 1, 1)
+
+T = [trap_0, trap_1]
 
 pat_0 = Pattern([trap_0])
 pat_1 = Pattern([trap_1])
+pat_2 = Pattern([trap_0, trap_1])
 
-test_patterns = [
+K = [
     pat_0,
     pat_1,
+    pat_2
 ]
 
 # Add the variables, one variable per pattern
 # Continuous and later use branch and bound then maybe
 lam = []
-for k, pat in enumerate(test_patterns):
+for k, pat in enumerate(K):
     lam.append(prob.add_variable(f"lam_{k}", lowBound=0))
 
 # Add constraints
@@ -29,10 +33,11 @@ def a(i, pattern):
     # 1 if the trapezoid with index i is in this pattern, else 0
     # pat.items is a list of trapezoids
     trapezoids = pattern.items
-    return 1 if any(trap.id == i for trap in trapezoids) else 0
+    return 1 if any(trap.id == T[i].id for trap in trapezoids) else 0
 
-i = 0
-prob += lpSum(a(i, pat) * lam[k] for k, pat in enumerate(test_patterns)) >= 1, f"cover_{i}"
+# Forall trapezoids i in T
+for i in range(len(T)):
+    prob += lpSum(a(i, pat) * lam[k] for k, pat in enumerate(K)) >= 1, f"row_{i}"
 
 # Objective
 # Minimize the amount of patterns
@@ -40,10 +45,56 @@ prob += lpSum(lam)
 
 # Solve
 prob.solve(GUROBI(msg=False))
-print(prob.status)
 print(value(prob.objective))
 for k in range(len(lam)):
     print(lam[k].name, lam[k].value())
+
+for i in range(len(T)):
+    c = prob.get_constraint_by_name(f"row_{i}")
+    print(c.name, c.pi)
+
+
+
+# Pricing, maximize the dual prices
+pricing = LpProblem("pricing", LpMaximize)
+
+# Get the dual prices for each of the trapezoids
+pi = [prob.get_constraint_by_name(f"row_{i}").pi for i in range(len(T))]
+
+# Params
+n = len(T)
+split = 2 * n
+
+# Sets
+V_T = list(range(2 * n))
+V = V_T + [split]
+
+A = [(v, w) for v in V_T for w in V_T if v!= w] + [(split, v) for v in V_T] + [(v, split) for v in V_T]
+
+# Variables for each of the trapezoids variant but now for the pricing problem
+z = []
+for v in V_T:
+    z.append(pricing.add_variable(f"z_{v}", cat=LpBinary))
+
+y = {}
+for (v, w) in A:
+    y[(v, w)] = pricing.add_variable(f"y_{v}_{w}", cat=LpBinary)
+
+p = []
+for t in range(len(T)):
+    p.append(pricing.add_variable(f"p_{t}", lowBound=0, cat=LpContinuous))
+
+# Objective
+pricing += lpSum(pi[i] * (z[i] + z[i + n]) for i in range(len(T)))
+
+# Constraints
+# Only one variant or none at all
+for i in range(n):
+    pricing += z[i] + z[i + n] <= 1
+
+# A variant v can only be followed by one other variant w, or none at all
+for v in V_T:
+    pricing += lpSum(y[v, w] for (x, w) in A if x == v ) == z[v]
 
 
 """
