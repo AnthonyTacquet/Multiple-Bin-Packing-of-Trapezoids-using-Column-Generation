@@ -29,7 +29,17 @@ def build_rmp(T, K):
     # Minimize the amount of patterns
     prob += lpSum(lam)
 
-    return prob
+    return prob, lam
+
+def add_pattern_to_rmp(prob, lam, T, pattern):
+    k = len(lam)
+    new_lam = prob.add_variable(f"lam_{k}", lowBound=0)
+    lam.append(new_lam)
+
+    for trap, flipped in pattern.items:
+        prob.get_constraint_by_name(f"row_{trap.id}").addInPlace(new_lam)
+
+    prob.objective += new_lam
 
 def build_pricing(pi, T, W):
     # Pricing, maximize the dual prices
@@ -64,7 +74,7 @@ def build_pricing(pi, T, W):
     pricing += lpSum(pi[i] * (z[i] + z[i + n]) for i in range(n))
 
     # Constraints
-    # Only one variant or none at allhttps://claude.ai/chat/496d4252-580a-4205-8b5f-9d3db2e67f4d
+    # Only one variant or none at all
     for i in range(n):
         pricing += z[i] + z[i + n] <= 1
 
@@ -155,16 +165,18 @@ def main():
 
     generate_start_pattern()
 
-    prob = build_rmp(T, K)
-
     # For floating point precision problems
     EPS = 1e-6
 
     while True:
+        print("##########################################################")
+        # Build the RMP
+        prob, lam = build_rmp(T, K)
+
         # Solve the RMP as an LP relaxation
         # Todo: check if maybe can use Gurobi
         status = prob.solve(COIN_CMD(msg=False, mip=False))
-        print(status)
+        print(f"RMP status {status}")
 
         if status.status != LpSolveStatus.Optimal:
             raise RuntimeError(f"RMP failed: {status.status}")
@@ -179,6 +191,7 @@ def main():
         pricing, z, y, A, split = build_pricing(pi, T, W)
 
         status = pricing.solve(COIN_CMD(msg=False))
+        print(f"Pricing status {status}")
 
         if status.status != LpSolveStatus.Optimal:
             raise RuntimeError(f"Pricing failed: {status.status}")
@@ -197,9 +210,8 @@ def main():
         new_pattern = Pattern(order)
         K.append(new_pattern)
 
-        prob = build_rmp(T, K)
+        add_pattern_to_rmp(prob, lam, T, new_pattern)
 
-        print(f"Added pattern {len(K)}; "
-              f"pricing value = {pricing_value:.6f}")
+        print(f"Added pattern {len(K)}; pricing value = {pricing_value:.6f} \n")
 
 main()
