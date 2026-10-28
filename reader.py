@@ -19,7 +19,6 @@ class Reader:
                 continue
 
             values = line.strip().replace('\t', ' ').split()
-            print(values)
 
             count = int(values[0])
             tot_len = int(values[1])

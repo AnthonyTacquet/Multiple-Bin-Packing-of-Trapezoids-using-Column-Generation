@@ -1,138 +1,117 @@
 from pulp import *
 
-import trapezoid
 from pattern import Pattern
 from reader import Reader
 
-# The reduced master problem is a minimization problem
-prob = LpProblem("RMP", LpMinimize)
-reader = Reader("resources/a11021_01.txt")
+def build_rmp(T, K):
+    prob = LpProblem("RMP", LpMinimize)
 
-K = []
-T, max_tot_len = reader.read()
+    # Add the variables, one variable per pattern
+    # Continuous and later use branch and bound then maybe
+    lam = []
+    for k, pat in enumerate(K):
+        lam.append(prob.add_variable(f"lam_{k}", lowBound=0))
 
-# IDK where bin width is specified cannot find it, so for the moment I'll take the tot_len of the largest trap in the file and double it for W
-# Todo: change
-W = 2 * max_tot_len
+    # Add constraints
+    def a(i, pattern):
+        # 1 if the trapezoid with index i is in this pattern, else 0
+        # pat.items is a list of trapezoids
+        return int(any(
+            trap.id == T[i].id
+            for trap, flipped in pattern.items
+        ))
 
-def generate_start_pattern():
-    for trap in T:
-        K.append(Pattern([(trap, False)]))
+    # Forall trapezoids i in T
+    for i in range(len(T)):
+        prob += lpSum(a(i, pat) * lam[k] for k, pat in enumerate(K)) >= 1, f"row_{i}"
 
-generate_start_pattern()
+    # Objective
+    # Minimize the amount of patterns
+    prob += lpSum(lam)
 
-# Add the variables, one variable per pattern
-# Continuous and later use branch and bound then maybe
-lam = []
-for k, pat in enumerate(K):
-    lam.append(prob.add_variable(f"lam_{k}", lowBound=0))
+    return prob
 
-# Add constraints
-def a(i, pattern):
-    # 1 if the trapezoid with index i is in this pattern, else 0
-    # pat.items is a list of trapezoids
-    return int(any(
-        trap.id == T[i].id
-        for trap, flipped in pattern.items
-    ))
+def build_pricing(pi, T, W):
+    # Pricing, maximize the dual prices
+    pricing = LpProblem("pricing", LpMaximize)
 
-# Forall trapezoids i in T
-for i in range(len(T)):
-    prob += lpSum(a(i, pat) * lam[k] for k, pat in enumerate(K)) >= 1, f"row_{i}"
+    # Params
+    n = len(T)
+    split = 2 * n
 
-# Objective
-# Minimize the amount of patterns
-prob += lpSum(lam)
+    # Sets
+    V_T = list(range(2 * n))
+    V = V_T + [split]
 
-# Solve
-status = prob.solve(COIN_CMD(msg=False, mip=False))
-print("Status:", status)
-for i in range(len(T)):
-    c = prob.get_constraint_by_name(f"row_{i}")
-    print(c.name, c.pi)
+    # The % is the make sure that variants of the same trapezoid are not in an arc together
+    A = [(v, w) for v in V_T for w in V_T if v%n != w%n] + [(split, v) for v in V_T] + [(v, split) for v in V_T]
 
-# Pricing, maximize the dual prices
-pricing = LpProblem("pricing", LpMaximize)
+    # Variables for each of the trapezoids variant but now for the pricing problem
+    z = []
+    for v in V_T:
+        z.append(pricing.add_variable(f"z_{v}", cat=LpBinary))
 
-# Get the dual prices for each of the trapezoids
-pi = [prob.get_constraint_by_name(f"row_{i}").pi for i in range(len(T))]
+    y = {}
+    for (v, w) in A:
+        y[(v, w)] = pricing.add_variable(f"y_{v}_{w}", cat=LpBinary)
 
-# Params
-n = len(T)
-split = 2 * n
+    # position is for variants and lowerbound is 1
+    p = []
+    for v in V_T:
+        p.append(pricing.add_variable(f"p_{v}", lowBound=1, upBound=n, cat=LpContinuous))
 
-# Sets
-V_T = list(range(2 * n))
-V = V_T + [split]
+    # Objective
+    pricing += lpSum(pi[i] * (z[i] + z[i + n]) for i in range(n))
 
-# The % is the make sure that variants of the same trapezoid are not in an arc together
-A = [(v, w) for v in V_T for w in V_T if v%n != w%n] + [(split, v) for v in V_T] + [(v, split) for v in V_T]
+    # Constraints
+    # Only one variant or none at allhttps://claude.ai/chat/496d4252-580a-4205-8b5f-9d3db2e67f4d
+    for i in range(n):
+        pricing += z[i] + z[i + n] <= 1
 
-# Variables for each of the trapezoids variant but now for the pricing problem
-z = []
-for v in V_T:
-    z.append(pricing.add_variable(f"z_{v}", cat=LpBinary))
+    # A variant v can only be followed by one other variant w, or none at all
+    for v in V_T:
+        pricing += lpSum(y[v, w] for (x, w) in A if x == v ) == z[v]
 
-y = {}
-for (v, w) in A:
-    y[(v, w)] = pricing.add_variable(f"y_{v}_{w}", cat=LpBinary)
+    # A variant v van only be preceded by one other variant w, or none at all
+    for v in V_T:
+        pricing += lpSum(y[w, v] for (w, x) in A if x == v) == z[v]
 
-# position is for variants and lowerbound is 1
-p = []
-for v in V_T:
-    p.append(pricing.add_variable(f"p_{v}", lowBound=1, upBound=n, cat=LpContinuous))
+    # One variant should be connected to the split item, for both the lef and right side of the split
+    pricing += lpSum(y[split, v] for v in V_T) == 1
+    pricing += lpSum(y[v, split] for v in V_T) == 1
 
-# Objective
-pricing += lpSum(pi[i] * (z[i] + z[i + n]) for i in range(n))
+    # The size of the variants in a bin should not exceed the size of the bin
+    def d(v, w):
+        if v == split:
+            r_v = 0
+        elif v < n:
+            r_v = T[v].get_y()
+        else:
+            r_v = T[v - n].get_x()
 
-# Constraints
-# Only one variant or none at allhttps://claude.ai/chat/496d4252-580a-4205-8b5f-9d3db2e67f4d
-for i in range(n):
-    pricing += z[i] + z[i + n] <= 1
+        if w == split:
+            l_w = 0
+        elif w < n:
+            l_w = T[w].get_x()
+        else:
+            l_w = T[w - n].get_y()
 
-# A variant v can only be followed by one other variant w, or none at all
-for v in V_T:
-    pricing += lpSum(y[v, w] for (x, w) in A if x == v ) == z[v]
+        return max(r_v, l_w)
 
-# A variant v van only be preceded by one other variant w, or none at all
-for v in V_T:
-    pricing += lpSum(y[w, v] for (w, x) in A if x == v) == z[v]
+    pricing += lpSum(T[i].get_c() * (z[i] + z[i + n]) for i in range(n)) + lpSum(d(v, w) * y[(v, w)] for (v, w) in A) <= W
 
-# One variant should be connected to the split item, for both the lef and right side of the split
-pricing += lpSum(y[split, v] for v in V_T) == 1
-pricing += lpSum(y[v, split] for v in V_T) == 1
+    # Subtour elimination
+    for (v, w) in A:
+        if v != split and w != split:
+            pricing += p[w] >= p[v] + 1 - n * (1 - y[(v, w)])
 
-# The size of the variants in a bin should not exceed the size of the bin
-def d(v, w):
-    if v == split:
-        r_v = 0
-    elif v < n:
-        r_v = T[v].get_y()
-    else:
-        r_v = T[v - n].get_x()
+    return pricing, z, y, A, split
 
-    if w == split:
-        l_w = 0
-    elif w < n:
-        l_w = T[w].get_x()
-    else:
-        l_w = T[w - n].get_y()
-
-    return max(r_v, l_w)
-
-pricing += lpSum(T[i].get_c() * (z[i] + z[i + n]) for i in range(n)) + lpSum(d(v, w) * y[(v, w)] for (v, w) in A) <= W
-
-# Subtour elimination
-for (v, w) in A:
-    if v != split and w != split:
-        pricing += p[w] >= p[v] + 1 - n * (1 - y[(v, w)])
-
-pricing.solve(COIN_CMD(msg=False))
-
-pricing_value = value(pricing.objective)
-if pricing_value > 1 + 1e-6:
+# extract pattern
+def extract_pattern(z, y, A, split, T):
     order = []
     current = split
+    n = len(T)
 
     # Make the pattern from the generated by the pricing solver
     while True:
@@ -156,6 +135,71 @@ if pricing_value > 1 + 1e-6:
     for trap, flipped in order:
         print(f"Trapezoid {trap.id}, flipped={flipped}")
 
-    new_pattern = Pattern(order)
-else:
-    print("No improving pattern exists")
+    return order
+
+
+def main():
+    # The reduced master problem is a minimization problem
+    reader = Reader("resources/a11021_01.txt")
+
+    K = []
+    T, max_tot_len = reader.read()
+
+    # IDK where bin width is specified cannot find it, so for the moment I'll take the tot_len of the largest trap in the file and double it for W
+    # Todo: change
+    W = 2 * max_tot_len
+
+    def generate_start_pattern():
+        for trap in T:
+            K.append(Pattern([(trap, False)]))
+
+    generate_start_pattern()
+
+    prob = build_rmp(T, K)
+
+    # For floating point precision problems
+    EPS = 1e-6
+
+    while True:
+        # Solve the RMP as an LP relaxation
+        # Todo: check if maybe can use Gurobi
+        status = prob.solve(COIN_CMD(msg=False, mip=False))
+        print(status)
+
+        if status.status != LpSolveStatus.Optimal:
+            raise RuntimeError(f"RMP failed: {status.status}")
+
+        # Retrieve dual prices
+        pi = []
+
+        for i in range(len(T)):
+            pi.append(prob.get_constraint_by_name(f"row_{i}").pi)
+
+        # Build and solve a pricing problem using these updated dual prices.
+        pricing, z, y, A, split = build_pricing(pi, T, W)
+
+        status = pricing.solve(COIN_CMD(msg=False))
+
+        if status.status != LpSolveStatus.Optimal:
+            raise RuntimeError(f"Pricing failed: {status.status}")
+
+        pricing_value = value(pricing.objective)
+
+        # No negative reduced-cost column remains
+        if pricing_value <= 1 + EPS:
+            print("Column generation converged.")
+            break
+
+        # Extract the pattern from the selected arcs
+        order = extract_pattern(z, y, A, split, T)
+
+        # Add the new pattern to the RMP
+        new_pattern = Pattern(order)
+        K.append(new_pattern)
+
+        prob = build_rmp(T, K)
+
+        print(f"Added pattern {len(K)}; "
+              f"pricing value = {pricing_value:.6f}")
+
+main()
