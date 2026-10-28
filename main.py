@@ -19,7 +19,6 @@ pat_2 = Pattern([trap_0, trap_1])
 K = [
     pat_0,
     pat_1,
-    pat_2
 ]
 
 # Add the variables, one variable per pattern
@@ -53,8 +52,6 @@ for i in range(len(T)):
     c = prob.get_constraint_by_name(f"row_{i}")
     print(c.name, c.pi)
 
-
-
 # Pricing, maximize the dual prices
 pricing = LpProblem("pricing", LpMaximize)
 
@@ -64,12 +61,14 @@ pi = [prob.get_constraint_by_name(f"row_{i}").pi for i in range(len(T))]
 # Params
 n = len(T)
 split = 2 * n
+W = 10 # Todo: change to dynamic, W is binwidth
 
 # Sets
 V_T = list(range(2 * n))
 V = V_T + [split]
 
-A = [(v, w) for v in V_T for w in V_T if v!= w] + [(split, v) for v in V_T] + [(v, split) for v in V_T]
+# The % is the make sure that variants of the same trapezoid are not in an arc together
+A = [(v, w) for v in V_T for w in V_T if v%n != w%n] + [(split, v) for v in V_T] + [(v, split) for v in V_T]
 
 # Variables for each of the trapezoids variant but now for the pricing problem
 z = []
@@ -80,15 +79,16 @@ y = {}
 for (v, w) in A:
     y[(v, w)] = pricing.add_variable(f"y_{v}_{w}", cat=LpBinary)
 
+# position is for variants and lowerbound is 1
 p = []
-for t in range(len(T)):
-    p.append(pricing.add_variable(f"p_{t}", lowBound=0, cat=LpContinuous))
+for v in V_T:
+    p.append(pricing.add_variable(f"p_{v}", lowBound=1, upBound=n, cat=LpContinuous))
 
 # Objective
-pricing += lpSum(pi[i] * (z[i] + z[i + n]) for i in range(len(T)))
+pricing += lpSum(pi[i] * (z[i] + z[i + n]) for i in range(n))
 
 # Constraints
-# Only one variant or none at all
+# Only one variant or none at allhttps://claude.ai/chat/496d4252-580a-4205-8b5f-9d3db2e67f4d
 for i in range(n):
     pricing += z[i] + z[i + n] <= 1
 
@@ -96,6 +96,47 @@ for i in range(n):
 for v in V_T:
     pricing += lpSum(y[v, w] for (x, w) in A if x == v ) == z[v]
 
+# A variant v van only be preceded by one other variant w, or none at all
+for v in V_T:
+    pricing += lpSum(y[w, v] for (w, x) in A if x == v) == z[v]
+
+# One variant should be connected to the split item, for both the lef and right side of the split
+pricing += lpSum(y[split, v] for v in V_T) == 1
+pricing += lpSum(y[v, split] for v in V_T) == 1
+
+# The size of the variants in a bin should not exceed the size of the bin
+def d(v, w):
+    if v == split:
+        r_v = 0
+    elif v < n:
+        r_v = T[v].get_y()
+    else:
+        r_v = T[v - n].get_x()
+
+    if w == split:
+        l_w = 0
+    elif w < n:
+        l_w = T[w].get_x()
+    else:
+        l_w = T[w - n].get_y()
+
+    return max(r_v, l_w)
+
+pricing += lpSum(T[i].get_c() * (z[i] + z[i + n]) for i in range(n)) + lpSum(d(v, w) * y[(v, w)] for (v, w) in A) <= W
+
+# Subtour elimination
+for (v, w) in A:
+    if v != split and w != split:
+        pricing += p[w] >= p[v] + 1 - n * (1 - y[(v, w)])
+
+pricing.solve(GUROBI(msg=False))
+
+pricing_value = value(pricing.objective)
+
+if pricing_value > 1 + 1e-6:
+    print("An improving pattern exists")
+else:
+    print("No improving pattern exists")
 
 """
 Lines 2 onwards (one line for each piece type): number_of_pieces, total_length,

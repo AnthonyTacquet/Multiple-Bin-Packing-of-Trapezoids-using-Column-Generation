@@ -7,3 +7,11 @@ class Trapezoid:
         self.py = py
         self.shape = shape # 1 or 2
 
+    def get_c(self):
+        return self.tot_len - self.px - self.py
+
+    def get_x(self):
+        return self.px
+
+    def get_y(self):
+        return self.py
