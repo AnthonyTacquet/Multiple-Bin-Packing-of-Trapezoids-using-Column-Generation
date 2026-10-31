@@ -1,6 +1,7 @@
 import gurobipy as gp
 from pulp import *
 import os
+import time
 
 from pattern import Pattern
 from reader import Reader
@@ -59,8 +60,35 @@ def build_pricing(pi, T, W):
     V_T = list(range(2 * n))
     V = V_T + [split]
 
+    # The size of the variants in a bin should not exceed the size of the bin
+    def d(v, w):
+        if v == split:
+            r_v = 0
+        elif v < n:
+            r_v = T[v].get_y()
+        else:
+            r_v = T[v - n].get_x()
+
+        if w == split:
+            l_w = 0
+        elif w < n:
+            l_w = T[w].get_x()
+        else:
+            l_w = T[w - n].get_y()
+
+        return max(r_v, l_w)
+
+    # Optimization 2: arcs between two items that can never fit in one bin
+    def pair_ok(v, w):
+        cv = T[v % n].get_c()
+        cw = T[w % n].get_c()
+        return cv + cw + d(v, w) <= W
+
+    # Optimization 1:
+    active = [v for v in V_T if pi[v % n] > 1e-9]
+
     # The % is the make sure that variants of the same trapezoid are not in an arc together
-    A = [(v, w) for v in V_T for w in V_T if v%n != w%n] + [(split, v) for v in V_T] + [(v, split) for v in V_T]
+    A = [(v, w) for v in active for w in active if v%n != w%n] + [(split, v) for v in active] + [(v, split) for v in active]
 
     # Variables for each of the trapezoids variant but now for the pricing problem
     z = []
@@ -84,35 +112,23 @@ def build_pricing(pi, T, W):
     for i in range(n):
         pricing += z[i] + z[i + n] <= 1
 
+    out_arcs = {v: [] for v in V}
+    in_arcs = {v: [] for v in V}
+    for (v, w) in A:
+        out_arcs[v].append((v, w))
+        in_arcs[w].append((v, w))
+
     # A variant v can only be followed by one other variant w, or none at all
     for v in V_T:
-        pricing += lpSum(y[v, w] for (x, w) in A if x == v ) == z[v]
+        pricing += lpSum(y[a] for a in out_arcs[v]) == z[v]
 
     # A variant v van only be preceded by one other variant w, or none at all
     for v in V_T:
-        pricing += lpSum(y[w, v] for (w, x) in A if x == v) == z[v]
+        pricing += lpSum(y[a] for a in in_arcs[v]) == z[v]
 
     # One variant should be connected to the split item, for both the lef and right side of the split
-    pricing += lpSum(y[split, v] for v in V_T) == 1
-    pricing += lpSum(y[v, split] for v in V_T) == 1
-
-    # The size of the variants in a bin should not exceed the size of the bin
-    def d(v, w):
-        if v == split:
-            r_v = 0
-        elif v < n:
-            r_v = T[v].get_y()
-        else:
-            r_v = T[v - n].get_x()
-
-        if w == split:
-            l_w = 0
-        elif w < n:
-            l_w = T[w].get_x()
-        else:
-            l_w = T[w - n].get_y()
-
-        return max(r_v, l_w)
+    pricing += lpSum(y[a] for a in out_arcs[split]) == 1
+    pricing += lpSum(y[a] for a in in_arcs[split]) == 1
 
     pricing += lpSum(T[i].get_c() * (z[i] + z[i + n]) for i in range(n)) + lpSum(d(v, w) * y[(v, w)] for (v, w) in A) <= W
 
@@ -201,14 +217,15 @@ def main():
     generate_start_pattern()
     generate_better_start_pattern()
 
+    # Build the RMP
+    prob, lam = build_rmp(T, K)
+
     # For floating point precision problems
     EPS = 1e-6
 
+    start = time.perf_counter()
     while True:
         print("##########################################################")
-        # Build the RMP
-        prob, lam = build_rmp(T, K)
-
         # Solve the RMP as an LP relaxation
         # Todo: check if maybe can use Gurobi
         status = prob.solve(GUROBI(env=env, msg=False, mip=False))
@@ -229,7 +246,7 @@ def main():
         status = pricing.solve(GUROBI(env=env, msg=False))
         print(f"Pricing status {status}\n")
 
-        if status.status != LpSolveStatus.Optimal:
+        if status.status not in [LpSolveStatus.Optimal, LpSolveStatus.GapLimit]:
             raise RuntimeError(f"Pricing failed: {status.status}")
 
         pricing_value = value(pricing.objective)
@@ -249,4 +266,8 @@ def main():
 
         print(f"Added pattern {len(K)}; pricing value = {pricing_value:.6f} \n")
 
-main()
+    end = time.perf_counter()
+    print(f"Duration = {end - start:.2f} s")
+
+if __name__ == "__main__":
+    main()
