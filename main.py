@@ -2,6 +2,7 @@ import gurobipy as gp
 from pulp import *
 import os
 import time
+import math
 
 from pattern import Pattern
 from reader import Reader
@@ -10,14 +11,17 @@ os.environ["GRB_LICENSE_FILE"] = r"../gurobi.lic"
 env = gp.Env(empty=True)
 env.start()
 
-def build_rmp(T, K):
+def build_rmp(T, K, integer=False):
     prob = LpProblem("RMP", LpMinimize)
 
     # Add the variables, one variable per pattern
     # Continuous and later use branch and bound then maybe
     lam = []
     for k, pat in enumerate(K):
-        lam.append(prob.add_variable(f"lam_{k}", lowBound=0))
+        if integer:
+            lam.append(prob.add_variable(f"lam_{k}", lowBound=0, cat=LpInteger))
+        else:
+            lam.append(prob.add_variable(f"lam_{k}", lowBound=0))
 
     # Add constraints
     def a(i, pattern):
@@ -30,7 +34,7 @@ def build_rmp(T, K):
 
     # Forall trapezoids i in T
     for i in range(len(T)):
-        prob += lpSum(a(i, pat) * lam[k] for k, pat in enumerate(K)) >= 1, f"row_{i}"
+        prob += lpSum(a(i, pat) * lam[k] for k, pat in enumerate(K)) >= 1, f"row_{T[i].id}"
 
     # Objective
     # Minimize the amount of patterns
@@ -214,7 +218,7 @@ def main():
         for items in bin_items:
             K.append(Pattern(items))
 
-    generate_start_pattern()
+    # generate_start_pattern()
     generate_better_start_pattern()
 
     # Build the RMP
@@ -238,7 +242,7 @@ def main():
         pi = []
 
         for i in range(len(T)):
-            pi.append(prob.get_constraint_by_name(f"row_{i}").pi)
+            pi.append(prob.get_constraint_by_name(f"row_{T[i].id}").pi)
 
         # Build and solve a pricing problem using these updated dual prices.
         pricing, z, y, A, split = build_pricing(pi, T, W)
@@ -250,11 +254,15 @@ def main():
             raise RuntimeError(f"Pricing failed: {status.status}")
 
         pricing_value = value(pricing.objective)
+
         # No negative reduced-cost column remains
         if pricing_value <= 1 + EPS:
-            # Verify with the full graph before convergence
             pricing, z, y, A, split = build_pricing(pi, T, W, filter_zero=False)
             status = pricing.solve(GUROBI(env=env, msg=False))
+
+            if status.status not in [LpSolveStatus.Optimal, LpSolveStatus.GapLimit]:
+                raise RuntimeError(f"Full pricing failed: {status.status}")
+
             pricing_value = value(pricing.objective)
             if pricing_value <= 1 + EPS:
                 print("Column generation converged.")
@@ -273,6 +281,36 @@ def main():
 
     end = time.perf_counter()
     print(f"Duration = {end - start:.2f} s")
+
+    int_prob, int_lam = build_rmp(T, K, integer=True)
+    status = int_prob.solve(GUROBI(env=env, msg=False))
+
+    if status.status != LpSolveStatus.Optimal:
+        raise RuntimeError("Integer RMP failed")
+
+    chosen = []
+    for k in range(len(K)):
+        times = round(value(int_lam[k]))
+        for _ in range(times):
+            chosen.append(K[k])
+
+    lp_value = value(prob.objective)
+    print(f"Integer RMP uses {len(chosen)} bins")
+    print(f"LP lower bound: {lp_value:.3f} -> at least {math.ceil(lp_value - 1e-6)} bins")
+
+    used = set()
+    final_bins = []
+    for pat in chosen:
+        items = []
+        for trap, flipped in pat.items:
+            if trap.id not in used:
+                used.add(trap.id)
+                items.append((trap, flipped))
+        if len(items) > 0:
+            final_bins.append(items)
+
+    print(f"Final solution uses {len(final_bins)} bins")
+
 
 if __name__ == "__main__":
     main()
