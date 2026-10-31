@@ -48,7 +48,7 @@ def add_pattern_to_rmp(prob, lam, T, pattern):
 
     prob.objective += new_lam
 
-def build_pricing(pi, T, W):
+def build_pricing(pi, T, W, filter_zero=True):
     # Pricing, maximize the dual prices
     pricing = LpProblem("pricing", LpMaximize)
 
@@ -85,10 +85,10 @@ def build_pricing(pi, T, W):
         return cv + cw + d(v, w) <= W
 
     # Optimization 1:
-    active = [v for v in V_T if pi[v % n] > 1e-9]
+    active = [v for v in V_T if not filter_zero or pi[v % n] > 1e-9]
 
     # The % is the make sure that variants of the same trapezoid are not in an arc together
-    A = [(v, w) for v in active for w in active if v%n != w%n] + [(split, v) for v in active] + [(v, split) for v in active]
+    A = [(v, w) for v in active for w in active if v%n != w%n and pair_ok(v,w)] + [(split, v) for v in active] + [(v, split) for v in active]
 
     # Variables for each of the trapezoids variant but now for the pricing problem
     z = []
@@ -252,8 +252,13 @@ def main():
         pricing_value = value(pricing.objective)
         # No negative reduced-cost column remains
         if pricing_value <= 1 + EPS:
-            print("Column generation converged.")
-            break
+            # Verify with the full graph before convergence
+            pricing, z, y, A, split = build_pricing(pi, T, W, filter_zero=False)
+            status = pricing.solve(GUROBI(env=env, msg=False))
+            pricing_value = value(pricing.objective)
+            if pricing_value <= 1 + EPS:
+                print("Column generation converged.")
+                break
 
         # Extract the pattern from the selected arcs
         order = extract_pattern(z, y, A, split, T)
