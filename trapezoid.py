@@ -15,3 +15,6 @@ class Trapezoid:
 
     def get_y(self):
         return self.py
+
+    def get_tot_len(self):
+        return self.tot_len

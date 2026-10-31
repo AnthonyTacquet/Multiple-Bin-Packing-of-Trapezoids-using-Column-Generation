@@ -1,7 +1,13 @@
+import gurobipy as gp
 from pulp import *
+import os
 
 from pattern import Pattern
 from reader import Reader
+
+os.environ["GRB_LICENSE_FILE"] = r"../gurobi.lic"
+env = gp.Env(empty=True)
+env.start()
 
 def build_rmp(T, K):
     prob = LpProblem("RMP", LpMinimize)
@@ -155,15 +161,45 @@ def main():
     K = []
     T, max_tot_len = reader.read()
 
-    # IDK where bin width is specified cannot find it, so for the moment I'll take the tot_len of the largest trap in the file and double it for W
-    # Todo: change
-    W = 2 * max_tot_len
+    # In paper on page 5
+    W = 4200
 
     def generate_start_pattern():
         for trap in T:
             K.append(Pattern([(trap, False)]))
 
+    def get_length(trap):
+        return trap.get_tot_len()
+
+    def generate_better_start_pattern():
+        # Longest pieces first
+        sorted_T = sorted(T, key=get_length, reverse=True)
+
+        bin_items = []  # bin_items[b] = list of (trap, False) in bin b
+        bin_space = []  # bin_space[b] = remaining length in bin b
+
+        for trap in sorted_T:
+            length = trap.get_tot_len()
+            placed = False
+
+            # Try to put the piece in the first bin where it fits
+            for b in range(len(bin_items)):
+                if bin_space[b] >= length:
+                    bin_items[b].append((trap, False))
+                    bin_space[b] = bin_space[b] - length
+                    placed = True
+                    break
+
+            # No bin had room, so open a new one
+            if not placed:
+                bin_items.append([(trap, False)])
+                bin_space.append(W - length)
+
+        for items in bin_items:
+            K.append(Pattern(items))
+
     generate_start_pattern()
+    generate_better_start_pattern()
 
     # For floating point precision problems
     EPS = 1e-6
@@ -175,8 +211,8 @@ def main():
 
         # Solve the RMP as an LP relaxation
         # Todo: check if maybe can use Gurobi
-        status = prob.solve(COIN_CMD(msg=False, mip=False))
-        print(f"RMP status {status}")
+        status = prob.solve(GUROBI(env=env, msg=False, mip=False))
+        print(f"RMP status {status}\n")
 
         if status.status != LpSolveStatus.Optimal:
             raise RuntimeError(f"RMP failed: {status.status}")
@@ -190,14 +226,13 @@ def main():
         # Build and solve a pricing problem using these updated dual prices.
         pricing, z, y, A, split = build_pricing(pi, T, W)
 
-        status = pricing.solve(COIN_CMD(msg=False))
-        print(f"Pricing status {status}")
+        status = pricing.solve(GUROBI(env=env, msg=False))
+        print(f"Pricing status {status}\n")
 
         if status.status != LpSolveStatus.Optimal:
             raise RuntimeError(f"Pricing failed: {status.status}")
 
         pricing_value = value(pricing.objective)
-
         # No negative reduced-cost column remains
         if pricing_value <= 1 + EPS:
             print("Column generation converged.")
