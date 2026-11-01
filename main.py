@@ -3,13 +3,89 @@ from pulp import *
 import os
 import time
 import math
+import sys
 
 from pattern import Pattern
 from reader import Reader
+from trapezoid import Trapezoid
 
 os.environ["GRB_LICENSE_FILE"] = r"../gurobi.lic"
 env = gp.Env(empty=True)
 env.start()
+
+def read(W, filename):
+    reader = Reader(filename)
+
+    K = []
+    T, max_tot_len = reader.read()
+
+    def generate_start_pattern():
+        for trap in T:
+            K.append(Pattern([(trap, False)]))
+
+    def get_length(trap):
+        return trap.get_tot_len()
+
+    def generate_better_start_pattern():
+        # Longest pieces first
+        sorted_T = sorted(T, key=get_length, reverse=True)
+
+        bin_items = []  # bin_items[b] = list of (trap, False) in bin b
+        bin_space = []  # bin_space[b] = remaining length in bin b
+
+        for trap in sorted_T:
+            length = trap.get_tot_len()
+            placed = False
+
+            # Try to put the piece in the first bin where it fits
+            for b in range(len(bin_items)):
+                if bin_space[b] >= length:
+                    bin_items[b].append((trap, False))
+                    bin_space[b] = bin_space[b] - length
+                    placed = True
+                    break
+
+            # No bin had room, so open a new one
+            if not placed:
+                bin_items.append([(trap, False)])
+                bin_space.append(W - length)
+
+        for items in bin_items:
+            K.append(Pattern(items))
+
+    # generate_start_pattern()
+    generate_better_start_pattern()
+
+    return T, K
+
+def toy(W):
+    # Make 4 trapezoids
+    x = 100
+    c1 = 300
+    c2 = W - c1 - x
+
+    if c2 < 0:
+        raise RuntimeError("Width not large enough to create toy instance")
+
+    T1 = Trapezoid(0, 0, c1 + x, x, 0, 0)
+    T2 = Trapezoid(1, 1, c2 + x, 0, x, 0)
+
+    y = 200
+    c3= 500
+    p = 100
+    q = 50
+    c4 = W - c3 - p - q - y
+
+    if c4 < 0:
+        raise RuntimeError("Width not large enough to create toy instance")
+
+    T3 = Trapezoid(2, 2, c3 + y + p, y, p, 0)
+    T4 = Trapezoid(3, 3, c4 + y + q, y, q, 0)
+
+    K = [Pattern([(T1, False)]), Pattern([(T2, False)]), Pattern([(T3, False)]), Pattern([(T4, False)])]
+    T = [T1, T2, T3, T4]
+
+    return T, K
 
 def build_rmp(T, K, integer=False):
     prob = LpProblem("RMP", LpMinimize)
@@ -174,52 +250,14 @@ def extract_pattern(z, y, A, split, T):
     return order
 
 
-def main():
-    # The reduced master problem is a minimization problem
-    reader = Reader("resources/a11021_01.txt")
-
-    K = []
-    T, max_tot_len = reader.read()
-
+def main(is_toy, filename):
     # In paper on page 5
     W = 4200
 
-    def generate_start_pattern():
-        for trap in T:
-            K.append(Pattern([(trap, False)]))
-
-    def get_length(trap):
-        return trap.get_tot_len()
-
-    def generate_better_start_pattern():
-        # Longest pieces first
-        sorted_T = sorted(T, key=get_length, reverse=True)
-
-        bin_items = []  # bin_items[b] = list of (trap, False) in bin b
-        bin_space = []  # bin_space[b] = remaining length in bin b
-
-        for trap in sorted_T:
-            length = trap.get_tot_len()
-            placed = False
-
-            # Try to put the piece in the first bin where it fits
-            for b in range(len(bin_items)):
-                if bin_space[b] >= length:
-                    bin_items[b].append((trap, False))
-                    bin_space[b] = bin_space[b] - length
-                    placed = True
-                    break
-
-            # No bin had room, so open a new one
-            if not placed:
-                bin_items.append([(trap, False)])
-                bin_space.append(W - length)
-
-        for items in bin_items:
-            K.append(Pattern(items))
-
-    # generate_start_pattern()
-    generate_better_start_pattern()
+    if is_toy:
+        T, K = toy(W)
+    else:
+        T, K = read(W, filename)
 
     # Build the RMP
     prob, lam = build_rmp(T, K)
@@ -313,4 +351,10 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    is_toy = False
+    filename = sys.argv[1]
+
+    if sys.argv[1] == "toy":
+        is_toy = True
+
+    main(is_toy, filename)
