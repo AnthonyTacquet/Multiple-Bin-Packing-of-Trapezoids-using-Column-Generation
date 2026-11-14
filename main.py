@@ -249,6 +249,38 @@ def extract_pattern(z, y, A, split, T):
 
     return order
 
+# pricing solve with early stopping.
+def solve_pricing(pricing, EPS=1e-6, time_limit=120):
+    # True if an improving column was found, False if proven that none exists.
+    pricing.solve(GUROBI(env=env, msg=False, BestObjStop=1 + EPS, BestBdStop=1 + EPS, TimeLimit=time_limit))
+    m = pricing.solverModel
+    # If more than one solution and it is better then return true
+    if m.SolCount > 0 and m.ObjVal > 1 + EPS:
+        return True
+    # Else return false if optimal or limit reached
+    if m.Status in (gp.GRB.OPTIMAL, gp.GRB.USER_OBJ_LIMIT):
+        return False
+    raise RuntimeError(f"Pricing ended with Gurobi status {m.Status}")
+
+# read the pattern straight from the Gurobi model
+def extract_pattern_gurobi(pricing, A, split, T):
+    m = pricing.solverModel
+    n = len(T)
+    nxt = {}
+    for (v, w) in A:
+        if m.getVarByName(f"y_{v}_{w}").X > 0.5:
+            nxt[v] = w
+    order, cur = [], nxt[split]
+    while cur != split:
+        order.append((T[cur % n], cur >= n))
+        cur = nxt[cur]
+    return order
+
+
+# heuristic pricing, returns a list of improving patterns (possibly empty)
+def heuristic_pricing(T, pi, W, EPS=1e-6, seeds=5, max_evals=300):
+    return False
+
 
 def main(is_toy, filename):
     # In paper on page 5
@@ -282,40 +314,32 @@ def main(is_toy, filename):
         for i in range(len(T)):
             pi.append(prob.get_constraint_by_name(f"row_{T[i].id}").pi)
 
-        # Build and solve a pricing problem using these updated dual prices.
-        pricing, z, y, A, split = build_pricing(pi, T, W)
+        # cheapest first. 1) heuristic, 2) MIP on active items, 3) MIP on all items (proof)
+        orders = heuristic_pricing(T, pi, W, EPS)
+        if orders:
+            print(f"Heuristic found {len(orders)} columns")
 
-        status = pricing.solve(GUROBI(env=env, msg=False))
-        print(f"Pricing status {status}\n")
+        if not orders:
+            pricing, z, y, A, split = build_pricing(pi, T, W)
+            found = solve_pricing(pricing, EPS)
 
-        if status.status not in [LpSolveStatus.Optimal, LpSolveStatus.GapLimit]:
-            raise RuntimeError(f"Pricing failed: {status.status}")
+            if not found:
+                pricing, z, y, A, split = build_pricing(pi, T, W, filter_zero=False)
+                found = solve_pricing(pricing, EPS)
 
-        pricing_value = value(pricing.objective)
+                if not found:
+                    print("Column generation converged.")
+                    break
 
-        # No negative reduced-cost column remains
-        if pricing_value <= 1 + EPS:
-            pricing, z, y, A, split = build_pricing(pi, T, W, filter_zero=False)
-            status = pricing.solve(GUROBI(env=env, msg=False))
+            orders = [extract_pattern_gurobi(pricing, A, split, T)]
 
-            if status.status not in [LpSolveStatus.Optimal, LpSolveStatus.GapLimit]:
-                raise RuntimeError(f"Full pricing failed: {status.status}")
+        # Add the new patterns to the RMP
+        for order in orders:
+            new_pattern = Pattern(order)
+            K.append(new_pattern)
+            add_pattern_to_rmp(prob, lam, T, new_pattern)
 
-            pricing_value = value(pricing.objective)
-            if pricing_value <= 1 + EPS:
-                print("Column generation converged.")
-                break
-
-        # Extract the pattern from the selected arcs
-        order = extract_pattern(z, y, A, split, T)
-
-        # Add the new pattern to the RMP
-        new_pattern = Pattern(order)
-        K.append(new_pattern)
-
-        add_pattern_to_rmp(prob, lam, T, new_pattern)
-
-        print(f"Added pattern {len(K)}; pricing value = {pricing_value:.6f} \n")
+        print(f"Added {len(orders)} pattern(s), total {len(K)}\n")
 
     end = time.perf_counter()
     print(f"Duration = {end - start:.2f} s")
