@@ -92,41 +92,48 @@ def build_rmp(T, K, integer=False):
 
     # Add the variables, one variable per pattern
     # Continuous and later use branch and bound then maybe
-    lam = []
+
+    # x_k is decides wether pattern k is selected or not
+    x = []
     for k, pat in enumerate(K):
         if integer:
-            lam.append(prob.add_variable(f"lam_{k}", lowBound=0, cat=LpInteger))
+            x.append(prob.add_variable(f"x_{k}", lowBound=0, cat=LpInteger))
         else:
-            lam.append(prob.add_variable(f"lam_{k}", lowBound=0))
+            x.append(prob.add_variable(f"x_{k}", lowBound=0))
 
     # Add constraints
+    # Is trapezoid i in pattern k
     def a(i, pattern):
         # 1 if the trapezoid with index i is in this pattern, else 0
         # pat.items is a list of trapezoids
-        return int(any(
+        trapezoid = any(
             trap.id == T[i].id
             for trap, flipped in pattern.items
-        ))
+        )
+
+        if trapezoid:
+            return 1
+        return 0
 
     # Forall trapezoids i in T
     for i in range(len(T)):
-        prob += lpSum(a(i, pat) * lam[k] for k, pat in enumerate(K)) >= 1, f"row_{T[i].id}"
+        prob += lpSum(a(i, pat) * x[k] for k, pat in enumerate(K)) >= 1, f"con_{T[i].id}"
 
     # Objective
     # Minimize the amount of patterns
-    prob += lpSum(lam)
+    prob += lpSum(x)
 
-    return prob, lam
+    return prob, x
 
-def add_pattern_to_rmp(prob, lam, T, pattern):
-    k = len(lam)
-    new_lam = prob.add_variable(f"lam_{k}", lowBound=0)
-    lam.append(new_lam)
+def add_pattern_to_rmp(prob, y, T, pattern):
+    k = len(y)
+    new_y = prob.add_variable(f"x_{k}", lowBound=0)
+    y.append(new_y)
 
     for trap, flipped in pattern.items:
-        prob.get_constraint_by_name(f"row_{trap.id}").addInPlace(new_lam)
+        prob.get_constraint_by_name(f"con_{trap.id}").addInPlace(new_y)
 
-    prob.objective += new_lam
+    prob.objective += new_y
 
 def build_pricing(pi, T, W, filter_zero=True):
     # Pricing, maximize the dual prices
@@ -140,7 +147,7 @@ def build_pricing(pi, T, W, filter_zero=True):
     V_T = list(range(2 * n))
     V = V_T + [split]
 
-    # The size of the variants in a bin should not exceed the size of the bin
+    # Distance between variants v and w (longest slope of the two)
     def d(v, w):
         if v == split:
             r_v = 0
@@ -164,7 +171,7 @@ def build_pricing(pi, T, W, filter_zero=True):
         cw = T[w % n].get_c()
         return cv + cw + d(v, w) <= W
 
-    # Optimization 1:
+    # Optimization 1: dont add trapezoids that have near 0 dual prices
     active = [v for v in V_T if not filter_zero or pi[v % n] > 1e-9]
 
     # The % is the make sure that variants of the same trapezoid are not in an arc together
@@ -192,6 +199,7 @@ def build_pricing(pi, T, W, filter_zero=True):
     for i in range(n):
         pricing += z[i] + z[i + n] <= 1
 
+    # Dictionary comprehension
     out_arcs = {v: [] for v in V}
     in_arcs = {v: [] for v in V}
     for (v, w) in A:
@@ -267,11 +275,14 @@ def extract_pattern_gurobi(pricing, A, split, T):
     m = pricing.solverModel
     n = len(T)
     nxt = {}
+    # Create dictionary variants following each other: {1: 2, 2: 3, 3: 1}
     for (v, w) in A:
         if m.getVarByName(f"y_{v}_{w}").X > 0.5:
             nxt[v] = w
+
     order, cur = [], nxt[split]
     while cur != split:
+        # Get the trapezoid connected to the variant and determine if flipped or not
         order.append((T[cur % n], cur >= n))
         cur = nxt[cur]
     return order
@@ -292,7 +303,7 @@ def main(is_toy, filename):
         T, K = read(W, filename)
 
     # Build the RMP
-    prob, lam = build_rmp(T, K)
+    prob, x = build_rmp(T, K)
 
     # For floating point precision problems
     EPS = 1e-6
@@ -301,7 +312,6 @@ def main(is_toy, filename):
     while True:
         print("##########################################################")
         # Solve the RMP as an LP relaxation
-        # Todo: check if maybe can use Gurobi
         status = prob.solve(GUROBI(env=env, msg=False, mip=False))
         print(f"RMP status {status}\n")
 
@@ -312,7 +322,7 @@ def main(is_toy, filename):
         pi = []
 
         for i in range(len(T)):
-            pi.append(prob.get_constraint_by_name(f"row_{T[i].id}").pi)
+            pi.append(prob.get_constraint_by_name(f"con_{T[i].id}").pi)
 
         # cheapest first. 1) heuristic, 2) MIP on active items, 3) MIP on all items (proof)
         orders = heuristic_pricing(T, pi, W, EPS)
@@ -324,6 +334,7 @@ def main(is_toy, filename):
             found = solve_pricing(pricing, EPS)
 
             if not found:
+                # If no soltion was found remove previous optimization that removed 0 dual rows
                 pricing, z, y, A, split = build_pricing(pi, T, W, filter_zero=False)
                 found = solve_pricing(pricing, EPS)
 
@@ -337,14 +348,14 @@ def main(is_toy, filename):
         for order in orders:
             new_pattern = Pattern(order)
             K.append(new_pattern)
-            add_pattern_to_rmp(prob, lam, T, new_pattern)
+            add_pattern_to_rmp(prob, x, T, new_pattern)
 
         print(f"Added {len(orders)} pattern(s), total {len(K)}\n")
 
     end = time.perf_counter()
     print(f"Duration = {end - start:.2f} s")
 
-    int_prob, int_lam = build_rmp(T, K, integer=True)
+    int_prob, int_y = build_rmp(T, K, integer=True)
     status = int_prob.solve(GUROBI(env=env, msg=False))
 
     if status.status != LpSolveStatus.Optimal:
@@ -352,7 +363,7 @@ def main(is_toy, filename):
 
     chosen = []
     for k in range(len(K)):
-        times = round(value(int_lam[k]))
+        times = round(value(int_y[k]))
         for _ in range(times):
             chosen.append(K[k])
 
@@ -360,6 +371,7 @@ def main(is_toy, filename):
     print(f"Integer RMP uses {len(chosen)} bins")
     print(f"LP lower bound: {lp_value:.3f} -> at least {math.ceil(lp_value - 1e-6)} bins")
 
+    # Create how the final bins look like
     used = set()
     final_bins = []
     for pat in chosen:
