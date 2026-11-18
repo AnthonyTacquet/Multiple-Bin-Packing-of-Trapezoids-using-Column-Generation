@@ -293,22 +293,13 @@ def heuristic_pricing(T, pi, W, EPS=1e-6, seeds=5, max_evals=300):
     return False
 
 
-def main(is_toy, filename):
-    # In paper on page 5
-    W = 4200
-
-    if is_toy:
-        T, K = toy(W)
-    else:
-        T, K = read(W, filename)
-
+def generate_columns(W, T, K):
     # Build the RMP
     prob, x = build_rmp(T, K)
 
     # For floating point precision problems
     EPS = 1e-6
 
-    start = time.perf_counter()
     while True:
         print("##########################################################")
         # Solve the RMP as an LP relaxation
@@ -335,8 +326,9 @@ def main(is_toy, filename):
 
             if not found:
                 # If no soltion was found remove previous optimization that removed 0 dual rows
-                pricing, z, y, A, split = build_pricing(pi, T, W, filter_zero=False)
-                found = solve_pricing(pricing, EPS)
+                # TODO: check if still necessary in diving heuristic?
+                #pricing, z, y, A, split = build_pricing(pi, T, W, filter_zero=False)
+                #found = solve_pricing(pricing, EPS)
 
                 if not found:
                     print("Column generation converged.")
@@ -352,39 +344,44 @@ def main(is_toy, filename):
 
         print(f"Added {len(orders)} pattern(s), total {len(K)}\n")
 
-    end = time.perf_counter()
-    print(f"Duration = {end - start:.2f} s")
+    ids = {t.id for t in T}
 
-    int_prob, int_y = build_rmp(T, K, integer=True)
-    status = int_prob.solve(GUROBI(env=env, msg=False))
-
-    if status.status != LpSolveStatus.Optimal:
-        raise RuntimeError("Integer RMP failed")
-
-    chosen = []
+    best = None
     for k in range(len(K)):
-        times = round(value(int_y[k]))
-        for _ in range(times):
-            chosen.append(K[k])
+        # skip patterns that only contain trapezoids that are already fixed
+        if not any(t.id in ids for t, _ in K[k].items):
+            continue
+        if best is None or value(x[k]) > value(x[best]):
+            best = k
 
-    lp_value = value(prob.objective)
-    print(f"Integer RMP uses {len(chosen)} bins")
-    print(f"LP lower bound: {lp_value:.3f} -> at least {math.ceil(lp_value - 1e-6)} bins")
+    return K[best], K
 
-    # Create how the final bins look like
-    used = set()
-    final_bins = []
-    for pat in chosen:
-        items = []
-        for trap, flipped in pat.items:
-            if trap.id not in used:
-                used.add(trap.id)
-                items.append((trap, flipped))
-        if len(items) > 0:
-            final_bins.append(items)
+def main(is_toy, filename):
+    # In paper on page 5
+    W = 4200
 
-    print(f"Final solution uses {len(final_bins)} bins")
+    if is_toy:
+        T, K = toy(W)
+    else:
+        T, K = read(W, filename)
 
+    diving_K = []
+
+    start = time.perf_counter()
+    while T != []:
+        col, warm_K = generate_columns(W, T, K)
+
+        remaining = {t.id for t in T}
+        col = Pattern([(t, f) for t, f in col.items if t.id in remaining])
+        T = [t for t in T if t.id not in {t2.id for t2, _ in col.items}]
+
+        K = warm_K
+        diving_K.append(col)
+
+    end = time.perf_counter()
+
+    print(f"Duration = {end - start:.2f} s")
+    print(f"Dive solution uses {len(diving_K)} bins")
 
 if __name__ == "__main__":
     is_toy = False
