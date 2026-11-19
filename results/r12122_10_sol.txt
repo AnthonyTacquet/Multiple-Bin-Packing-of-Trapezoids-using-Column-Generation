@@ -1,0 +1,10 @@
+Diving
+
+Set parameter BestObjStop to value 1.000001
+Set parameter BestBdStop to value 1.000001
+Set parameter TimeLimit to value 120
+Column generation converged.
+Duration = 3488.50 s
+Dive solution uses 38 bins
+
+Process finished with exit code 0

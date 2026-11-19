@@ -268,7 +268,39 @@ def solve_pricing(pricing, EPS=1e-6, time_limit=120):
     # Else return false if optimal or limit reached
     if m.Status in (gp.GRB.OPTIMAL, gp.GRB.USER_OBJ_LIMIT):
         return False
+
     raise RuntimeError(f"Pricing ended with Gurobi status {m.Status}")
+
+def solve_multiple_pricing(pricing, z, T, A, split,
+                           EPS=1e-6, max_columns=10, extra_time=5):
+    n = len(T)
+    pos = {t.id: i for i, t in enumerate(T)}
+    orders = []
+    for k in range(max_columns):
+        try:
+            found = solve_pricing(pricing, EPS, time_limit=120 if k == 0 else extra_time)
+        except RuntimeError:
+            if k == 0:
+                raise  # first solve failed: no column and no proof
+            break  # later solve timed out: keep what we have
+        if not found:
+            break
+
+        # Extract the current solution
+        order = extract_pattern_gurobi(pricing, A, split, T)
+        orders.append(order)
+        # Exclude this combination in subsequent solves
+        # z is 1 or 0 tells if variant is selected or not
+        selected_traps = {pos[t.id] for t, _ in order}
+        not_selected = set(range(n)) - selected_traps
+
+        pricing += (
+                lpSum(z[i] + z[i + n] for i in selected_traps)
+                - lpSum(z[i] + z[i + n] for i in not_selected)
+                <= len(selected_traps) - 1
+        )
+
+    return orders
 
 # read the pattern straight from the Gurobi model
 def extract_pattern_gurobi(pricing, A, split, T):
@@ -286,7 +318,6 @@ def extract_pattern_gurobi(pricing, A, split, T):
         order.append((T[cur % n], cur >= n))
         cur = nxt[cur]
     return order
-
 
 # heuristic pricing, returns a list of improving patterns (possibly empty)
 def heuristic_pricing(T, pi, W, EPS=1e-6, seeds=5, max_evals=300):
@@ -322,19 +353,10 @@ def generate_columns(W, T, K):
 
         if not orders:
             pricing, z, y, A, split = build_pricing(pi, T, W)
-            found = solve_pricing(pricing, EPS)
+            orders = solve_multiple_pricing(pricing, z, T, A, split, EPS, max_columns=3)
 
-            if not found:
-                # If no soltion was found remove previous optimization that removed 0 dual rows
-                # TODO: check if still necessary in diving heuristic?
-                #pricing, z, y, A, split = build_pricing(pi, T, W, filter_zero=False)
-                #found = solve_pricing(pricing, EPS)
-
-                if not found:
-                    print("Column generation converged.")
-                    break
-
-            orders = [extract_pattern_gurobi(pricing, A, split, T)]
+        if len(orders) == 0:
+            break
 
         # Add the new patterns to the RMP
         for order in orders:
