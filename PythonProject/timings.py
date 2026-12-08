@@ -4,6 +4,7 @@ import os
 import time
 import math
 import sys
+import argparse
 
 from pattern import Pattern
 from reader import Reader
@@ -67,8 +68,8 @@ def toy(W):
     if c2 < 0:
         raise RuntimeError("Width not large enough to create toy instance")
 
-    T1 = Trapezoid(0, 0, c1 + x, x, 0, 0)
-    T2 = Trapezoid(1, 1, c2 + x, 0, x, 0)
+    T1 = Trapezoid(0, 0, c1 + x, x, 0, 0, 1)
+    T2 = Trapezoid(1, 1, c2 + x, 0, x, 0, 1)
 
     y = 200
     c3= 500
@@ -87,7 +88,7 @@ def toy(W):
 
     return T, K
 
-def build_rmp(T, K, integer=False):
+def build_rmp(T, K, remaining, integer=False):
     prob = LpProblem("RMP", LpMinimize)
 
     # Add the variables, one variable per pattern
@@ -104,20 +105,12 @@ def build_rmp(T, K, integer=False):
     # Add constraints
     # Is trapezoid i in pattern k
     def a(i, pattern):
-        # 1 if the trapezoid with index i is in this pattern, else 0
-        # pat.items is a list of trapezoids
-        trapezoid = any(
-            trap.id == T[i].id
-            for trap, flipped in pattern.items
-        )
-
-        if trapezoid:
-            return 1
-        return 0
+        # How many copies of the trapezoid with index i are in this pattern
+        return sum(1 for trap, _ in pattern.items if trap.id == T[i].id)
 
     # Forall trapezoids i in T
     for i in range(len(T)):
-        prob += lpSum(a(i, pat) * x[k] for k, pat in enumerate(K)) >= 1, f"con_{T[i].id}"
+        prob += lpSum(a(i, pat) * x[k] for k, pat in enumerate(K)) >= remaining[T[i].id], f"con_{T[i].id}"
 
     # Objective
     # Minimize the amount of patterns
@@ -130,17 +123,31 @@ def add_pattern_to_rmp(prob, y, T, pattern):
     new_y = prob.add_variable(f"x_{k}", lowBound=0)
     y.append(new_y)
 
+    counts = {}
     for trap, flipped in pattern.items:
-        prob.get_constraint_by_name(f"con_{trap.id}").addInPlace(new_y)
+        counts[trap.id] = counts.get(trap.id, 0) + 1
+
+    for tid, cnt in counts.items():
+        prob.get_constraint_by_name(f"con_{tid}").addInPlace(cnt * new_y)
 
     prob.objective += new_y
 
-def build_pricing(pi, T, W, filter_zero=True):
+def make_copies(T, W, remaining):
+    # parent[j] = index in T of the type that copy j belongs to
+    parent = []
+    for i, t in enumerate(T):
+        max_fit = W // t.get_c() if t.get_c() > 0 else remaining[t.id]
+        for _ in range(min(remaining[t.id], max_fit)):
+            parent.append(i)
+    return parent
+
+def build_pricing(pi, T, W, remaining, filter_zero=True):
     # Pricing, maximize the dual prices
     pricing = LpProblem("pricing", LpMaximize)
 
     # Params
-    n = len(T)
+    parent = make_copies(T, W, remaining)
+    n = len(parent)
     split = 2 * n
 
     # Sets
@@ -152,27 +159,27 @@ def build_pricing(pi, T, W, filter_zero=True):
         if v == split:
             r_v = 0
         elif v < n:
-            r_v = T[v].get_y()
+            r_v = T[parent[v]].get_y()
         else:
-            r_v = T[v - n].get_x()
+            r_v = T[parent[v - n]].get_x()
 
         if w == split:
             l_w = 0
         elif w < n:
-            l_w = T[w].get_x()
+            l_w = T[parent[w]].get_x()
         else:
-            l_w = T[w - n].get_y()
+            l_w = T[parent[w - n]].get_y()
 
         return max(r_v, l_w)
 
     # Optimization 2: arcs between two items that can never fit in one bin
     def pair_ok(v, w):
-        cv = T[v % n].get_c()
-        cw = T[w % n].get_c()
+        cv = T[parent[v % n]].get_c()
+        cw = T[parent[w % n]].get_c()
         return cv + cw + d(v, w) <= W
 
     # Optimization 1: dont add trapezoids that have near 0 dual prices
-    active = [v for v in V_T if not filter_zero or pi[v % n] > 1e-9]
+    active = [v for v in V_T if not filter_zero or pi[parent[v % n]] > 1e-9]
 
     # The % is the make sure that variants of the same trapezoid are not in an arc together
     A = [(v, w) for v in active for w in active if v%n != w%n and pair_ok(v,w)] + [(split, v) for v in active] + [(v, split) for v in active]
@@ -192,12 +199,17 @@ def build_pricing(pi, T, W, filter_zero=True):
         p.append(pricing.add_variable(f"p_{v}", lowBound=1, upBound=n, cat=LpContinuous))
 
     # Objective
-    pricing += lpSum(pi[i] * (z[i] + z[i + n]) for i in range(n))
+    pricing += lpSum(pi[parent[i]] * (z[i] + z[i + n]) for i in range(n))
 
     # Constraints
     # Only one variant or none at all
     for i in range(n):
         pricing += z[i] + z[i + n] <= 1
+
+    # Symmetry breaking: copies of the same type are used in index order
+    for i in range(n - 1):
+        if parent[i] == parent[i + 1]:
+            pricing += z[i] + z[i + n] >= z[i + 1] + z[i + 1 + n]
 
     # Dictionary comprehension
     out_arcs = {v: [] for v in V}
@@ -218,44 +230,14 @@ def build_pricing(pi, T, W, filter_zero=True):
     pricing += lpSum(y[a] for a in out_arcs[split]) == 1
     pricing += lpSum(y[a] for a in in_arcs[split]) == 1
 
-    pricing += lpSum(T[i].get_c() * (z[i] + z[i + n]) for i in range(n)) + lpSum(d(v, w) * y[(v, w)] for (v, w) in A) <= W
+    pricing += lpSum(T[parent[i]].get_c() * (z[i] + z[i + n]) for i in range(n)) + lpSum(d(v, w) * y[(v, w)] for (v, w) in A) <= W
 
     # Subtour elimination
     for (v, w) in A:
         if v != split and w != split:
             pricing += p[w] >= p[v] + 1 - n * (1 - y[(v, w)])
 
-    return pricing, z, y, A, split
-
-# extract pattern
-def extract_pattern(z, y, A, split, T):
-    order = []
-    current = split
-    n = len(T)
-
-    # Make the pattern from the generated by the pricing solver
-    while True:
-        next_v = None
-        for v, w in A:
-            if v == current and value(y[(v, w)]) > 0.5: # > 0.5 since the solver returns floating point values
-                next_v = w
-                break
-
-        if next_v is None or next_v == split:
-            break
-
-        # Preserve the variant index
-        trap_id = next_v % n
-        flipped = next_v >= n
-
-        order.append((T[trap_id], flipped))
-        current = next_v
-
-    print("New pattern:")
-    for trap, flipped in order:
-        print(f"Trapezoid {trap.id}, flipped={flipped}")
-
-    return order
+    return pricing, z, y, A, split, parent
 
 # pricing solve with early stopping.
 def solve_pricing(pricing, EPS=1e-6, time_limit=120):
@@ -271,10 +253,9 @@ def solve_pricing(pricing, EPS=1e-6, time_limit=120):
 
     raise RuntimeError(f"Pricing ended with Gurobi status {m.Status}")
 
-def solve_multiple_pricing(pricing, z, T, A, split,
+def solve_multiple_pricing(pricing, z, T, A, split, parent,
                            EPS=1e-6, max_columns=10, extra_time=5):
-    n = len(T)
-    pos = {t.id: i for i, t in enumerate(T)}
+    n = len(parent)
     orders = []
     for k in range(max_columns):
         try:
@@ -287,11 +268,16 @@ def solve_multiple_pricing(pricing, z, T, A, split,
             break
 
         # Extract the current solution
-        order = extract_pattern_gurobi(pricing, A, split, T)
+        order = extract_pattern_gurobi(pricing, A, split, T, parent)
         orders.append(order)
+
+        # With a single column there is nothing to exclude, so stop here
+        if max_columns == 1:
+            break
+
         # Exclude this combination in subsequent solves
         # z is 1 or 0 tells if variant is selected or not
-        selected_traps = {pos[t.id] for t, _ in order}
+        selected_traps = {i for i in range(n) if value(z[i]) + value(z[i + n]) > 0.5}
         not_selected = set(range(n)) - selected_traps
 
         pricing += (
@@ -303,9 +289,9 @@ def solve_multiple_pricing(pricing, z, T, A, split,
     return orders
 
 # read the pattern straight from the Gurobi model
-def extract_pattern_gurobi(pricing, A, split, T):
+def extract_pattern_gurobi(pricing, A, split, T, parent):
     m = pricing.solverModel
-    n = len(T)
+    n = len(parent)
     nxt = {}
     # Create dictionary variants following each other: {1: 2, 2: 3, 3: 1}
     for (v, w) in A:
@@ -315,7 +301,7 @@ def extract_pattern_gurobi(pricing, A, split, T):
     order, cur = [], nxt[split]
     while cur != split:
         # Get the trapezoid connected to the variant and determine if flipped or not
-        order.append((T[cur % n], cur >= n))
+        order.append((T[parent[cur % n]], cur >= n))
         cur = nxt[cur]
     return order
 
@@ -324,9 +310,9 @@ def heuristic_pricing(T, pi, W, EPS=1e-6, seeds=5, max_evals=300):
     return False
 
 
-def generate_columns(W, T, K):
+def generate_columns(W, T, K, remaining, max_columns=3, pick_best=True):
     # Build the RMP
-    prob, x = build_rmp(T, K)
+    prob, x = build_rmp(T, K, remaining)
 
     # For floating point precision problems
     EPS = 1e-6
@@ -352,8 +338,8 @@ def generate_columns(W, T, K):
             print(f"Heuristic found {len(orders)} columns")
 
         if not orders:
-            pricing, z, y, A, split = build_pricing(pi, T, W)
-            orders = solve_multiple_pricing(pricing, z, T, A, split, EPS, max_columns=3)
+            pricing, z, y, A, split, parent = build_pricing(pi, T, W, remaining)
+            orders = solve_multiple_pricing(pricing, z, T, A, split, parent, EPS, max_columns=max_columns)
 
         if len(orders) == 0:
             break
@@ -366,6 +352,13 @@ def generate_columns(W, T, K):
 
         print(f"Added {len(orders)} pattern(s), total {len(K)}\n")
 
+    # LP bound of the converged column generation
+    lp_value = value(prob.objective)
+
+    # Without diving there is no pattern to pick
+    if not pick_best:
+        return None, K, lp_value
+
     ids = {t.id for t in T}
 
     best = None
@@ -376,9 +369,9 @@ def generate_columns(W, T, K):
         if best is None or value(x[k]) > value(x[best]):
             best = k
 
-    return K[best], K
+    return K[best], K, lp_value
 
-def main(is_toy, filename):
+def main(is_toy, filename, use_dive, use_multi, max_columns):
     # In paper on page 5
     W = 4200
 
@@ -387,29 +380,61 @@ def main(is_toy, filename):
     else:
         T, K = read(W, filename)
 
-    diving_K = []
+    # With multiple columns off, only 1 column is added per iteration
+    cols_per_iter = max_columns if use_multi else 1
+
+    print(f"Diving: {use_dive}, multiple columns: {use_multi} (max {cols_per_iter} per iteration)")
+
+    remaining = {t.id: t.get_count() for t in T}
 
     start = time.perf_counter()
-    while T != []:
-        col, warm_K = generate_columns(W, T, K)
 
-        remaining = {t.id for t in T}
-        col = Pattern([(t, f) for t, f in col.items if t.id in remaining])
-        T = [t for t in T if t.id not in {t2.id for t2, _ in col.items}]
+    if use_dive:
+        diving_K = []
+        while T != []:
+            col, warm_K, lp_value = generate_columns(W, T, K, remaining, cols_per_iter, pick_best=True)
 
-        K = warm_K
-        diving_K.append(col)
+            # Copies of each type used by the chosen pattern
+            used = {}
+            for t, f in col.items:
+                used[t.id] = used.get(t.id, 0) + 1
 
-    end = time.perf_counter()
+            # Clip to what is still needed, so nothing goes negative
+            for tid, cnt in used.items():
+                remaining[tid] = max(0, remaining[tid] - cnt)
 
-    print(f"Duration = {end - start:.2f} s")
-    print(f"Dive solution uses {len(diving_K)} bins")
+            T = [t for t in T if remaining[t.id] > 0]
+            K = warm_K
+            diving_K.append(col)
+
+        end = time.perf_counter()
+
+        print(f"Duration = {end - start:.2f} s")
+        print(f"Dive solution uses {len(diving_K)} bins")
+    else:
+        # Only solve the root node: column generation until convergence
+        col, K, lp_value = generate_columns(W, T, K, remaining, cols_per_iter, pick_best=False)
+
+        # Solve the master as an integer program using only the existing columns
+        prob_int, x_int = build_rmp(T, K, remaining, integer=True)
+        prob_int.solve(GUROBI(env=env, msg=False, TimeLimit=300))
+        int_value = value(prob_int.objective)
+
+        end = time.perf_counter()
+
+        print(f"Duration = {end - start:.2f} s")
+        print(f"Column generation converged. LP bound = {lp_value:.4f} (at least {math.ceil(lp_value - 1e-6)} bins)")
+        print(f"Integer solution with existing columns: {int_value:.0f} bins")
+        print(f"Total patterns generated: {len(K)}")
 
 if __name__ == "__main__":
-    is_toy = False
-    filename = sys.argv[1]
+    parser = argparse.ArgumentParser()
+    parser.add_argument("filename", help="instance file, or 'toy' for the toy instance")
+    parser.add_argument("--no-dive", action="store_true", help="only solve the root column generation, no diving")
+    parser.add_argument("--no-multi", action="store_true", help="add only 1 column per pricing round")
+    parser.add_argument("--max-columns", type=int, default=3, help="columns per pricing round when multi is on")
+    args = parser.parse_args()
 
-    if sys.argv[1] == "toy":
-        is_toy = True
+    is_toy = args.filename == "toy"
 
-    main(is_toy, filename)
+    main(is_toy, args.filename, not args.no_dive, not args.no_multi, args.max_columns)

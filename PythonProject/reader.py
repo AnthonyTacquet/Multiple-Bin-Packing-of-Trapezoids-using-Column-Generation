@@ -29,9 +29,8 @@ class Reader:
             if tot_len > max_tot_len:
                 max_tot_len = tot_len
 
-            for i in range(count):
-                trapezoids.append(Trapezoid(id, type, tot_len, px, py, shape))
-                id += 1
+            trapezoids.append(Trapezoid(id, type, tot_len, px, py, shape, count))
+            id += 1
 
             type += 1
 
