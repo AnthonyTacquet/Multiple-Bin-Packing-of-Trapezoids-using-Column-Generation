@@ -1,4 +1,4 @@
-\documentclass[a4paper,11pt]{article}
+\documentclass[twocolumn,a4paper,11pt]{article}
 \usepackage[utf8]{inputenc}
 \usepackage[T1]{fontenc}
 \usepackage[english]{babel}
@@ -44,7 +44,7 @@ right=1.5cm
 
 \makeglossaries
 
-\addbibresource{./sources.bib}
+\addbibresource{./references.bib}
 
 \linespread{1.2}
 \setlength{\parskip}{4pt}
@@ -63,7 +63,7 @@ right=1.5cm
 
 \title{Multiple Bin Packing of Trapezoids using Column Generation}
 \author{Anthony Tacquet (MEIinf)}
-\date{October 2027}
+\date{December 2026}
 
 
 
@@ -79,14 +79,93 @@ right=1.5cm
 		\thispagestyle{empty}
 	\end{titlepage}
 	
-	\section{Column Generation Problem Model}
+	\section{Main Structure}
+	
+	Most of the information about column generations used in this report I learned from \cite{Winston1994-kv}.
+	
+	The fundamental problem is a bin packing problem which is solved using column generation, column generation uses a Reduced Master Problem (RMP) and a pricing problem to efficiently solve this problem.
+	
+	Gurobi would use a Branch-and-Cut method by default if I'd give this fundamental model (explained in TODO) as input.
+	
+	\begin{figure}[htbp]
+		\centering
+		\begin{tikzpicture}[
+			bubble/.style={
+				draw,
+				rounded corners,
+				minimum width=3cm,
+				minimum height=0.8cm,
+				align=center
+			},
+			arrow/.style={->, thick}
+			]
+			% Text bubbles
+			\node[bubble] (A) at (0,0) {Diving Heuristic};
+			\node[bubble] (B) at (0,-3) {RMP};
+			\node[bubble] (C) at (0,-6) {Pricing Problem};
+			
+			% Left: downward arrows
+			\draw[-{Stealth[length=3mm, width=2mm]}] (A.west) to[bend right=35]
+			node[midway, left, align=left] {(1) Missing\\trapezoids} (B.west);
+			\draw[-{Stealth[length=3mm, width=2mm]}] (B.west) to[bend right=35]
+			node[midway, left, align=right] {(2) Dual\\Prices} (C.west);
+			
+			% Right: arrows connecting back to the top
+			\draw[-{Stealth[length=3mm, width=2mm]}] (B.east) to[bend right=35]
+			node[midway, right, align=left] {(4) LP relax-\\ation solution} (A.east);
+			\draw[-{Stealth[length=3mm, width=2mm]}] (C.east) to[bend right=35]
+			node[midway, right, align=left] {(3) One or\\more columns} (B.east);
+			
+			\coordinate (O) at ([yshift=-1.1cm]B.south);
+			
+			\draw[-{Stealth[length=3mm, width=2mm]}]
+			(O) ++(20:0.9cm)
+			arc[start angle=20, end angle=180, radius=0.9];
+			
+			\draw[-{Stealth[length=3mm, width=2mm]}]
+			(O) ++(200:0.9cm)
+			arc[start angle=200, end angle=360, radius=0.9];
+			
+			\node[align=center, font=\tiny] at ([yshift=-1.1cm]B.south)
+			{Repeat until\\Optimal LP};
+			
+			\coordinate (O) at ([yshift=-1.1cm]A.south);
+			
+			\draw[-{Stealth[length=3mm, width=2mm]}]
+			(O) ++(20:0.9cm)
+			arc[start angle=20, end angle=180, radius=0.9];
+			
+			\draw[-{Stealth[length=3mm, width=2mm]}]
+			(O) ++(200:0.9cm)
+			arc[start angle=200, end angle=360, radius=0.9];
+			
+			\node[align=center, font=\tiny] at ([yshift=-1.1cm]A.south)
+			{Repeat until\\all trapezoids\\in a pattern};
+		\end{tikzpicture}
+		\caption{Overview of the transitions between the algorithms}
+		\label{fig:transitions}
+	\end{figure}
+	
+	The problem with Branch-and-Cut is, this might be slow, so we can try to implement a heuristic (see figure 1), a diving heuristic, this could improve the speed of the program but might not reach optimality (explained in diving heuristic). In order to use such a heuristic we have to transform our RMP to a LP relaxation problem and thus remove our constraint that implies integer solution. The heuristic will ensure an integer solution when finished.
+	
+	There are multiple code optimization we can use implement (see code optimizations), this encompasses: adding multiple columns during pricing, symmetry breaking and some other nifty optimizations.
+	
+	In results a comparison will be made between following compositions:
+	\begin{itemize}[nosep]
+		\item Branch-and-Cut vs Diving Heuristic (single column pricing)
+		\item Diving Heuristic (multiple column pricing) vs Diving Heuristic (single column pricing)
+	\end{itemize}
+	
+	\section{Diving Heuristic}
+	
+	\section{Column Generation}
 	The idea is to generate patterns (columns) that pack trapezoids into a bin. New patterns are produced from the dual prices of the current restricted master problem, by searching for columns with negative reduced cost.
 	
-	We begin with an RMP holding a small initial set of patterns — for instance one pattern per trapezoid, or a heuristic packing such as the first x trapezoids in order.
+	We begin with an RMP holding a small initial set of patterns, currently a first fit approach is being used.
 	
-	We solve the LP relaxation of the RMP, then solve the pricing subproblem for columns of negative reduced cost. If any exist, we add them and repeat; when none exists, the solution is optimal for the full LP relaxation. If that solution is fractional, we branch, and since branching alters the dual prices, column generation is re-run at each node of the search tree. This combination of column generation and branch-and-bound is called branch-and-price.
+	We solve the LP relaxation of the RMP, then solve the pricing subproblem for columns of negative reduced cost. If any exist, we add them and repeat; when none exists, the solution is optimal for the full LP relaxation. In the TODO section results a comparison will be made what happens for returning more than one column during pricing.
 	
-	There can be multiple of the same trapezoids but multiplicity is unlikely and we may assume that each trapezoids occurs only once in the following example.
+	The width of the bins is 4200mm, this was suggested in \cite{lewis2016pack}.
 	
 	\noindent \textbf{Trapezoids:} 
 	
@@ -105,7 +184,7 @@ right=1.5cm
 		X_i + Y_i + C_i &\quad \le W &\quad \forall i \in T
 	\end{align*}
 	
-	\subsection{Master problem}
+	\subsection{Reduced Master Problem}
 	
 	Let $K$ be the set of patterns generated so far, and $a_{ik} \in \{0,1\}$ indicate whether trapezoid $i$ is in pattern $k$
 	(e.g.\ $k=1$ with $t_1+t_2+t_3$ has $a_{1,1}=a_{2,1}=a_{3,1}=1$).
@@ -117,35 +196,48 @@ right=1.5cm
 	\[\sum_{k \in K} a_{ik}\, x_k \;\ge\; 1 \qquad \forall i \in T \]
 	
 	\subsection{Pricing problem}
-	One bin, dual prices $\pi_i$ from the RMP
+	The pricing problem focusses on finding a column/pattern that generates the biggest reduced cost based on the dual prices of the RMP ($\pi_i$).
 	
 	\noindent \textbf{Parameters:}
-	\begin{align*}
-		t_i &\quad \{v^l_i,\, v^r_i\} &\quad \text{Two variants of $t_i$: $v^l_i$ is unflipped ($l=X_i$, $r=Y_i$), $v^r_i$ is flipped ($l=Y_i$, $r=X_i$)} \\
-		0 &\quad & \text{Split item with $l_0 = r_0 = 0$ (start and end of the sequence)} \\
-		d_{vw} &\quad \max(r_v,\, l_w) & \text{Length consumed by placing $w$ directly after $v$} \\
-	\end{align*}
+	\begin{table}[htbp]
+		\centering
+		\begin{tabularx}{\columnwidth}{@{}l l X@{}}
+			$t_i$ & $\{v^l_i,\, v^r_i\}$ &Two variants of $t_i$: $v^l_i$ is unflipped ($l=X_i$, $r=Y_i$), $v^r_i$ is flipped ($l=Y_i$, $r=X_i$) \\
+			$0$ & & Split item with $l_0 = r_0 = 0$ (start and end of the sequence) \\
+			$d_{vw}$ & $\max(r_v,\, l_w)$ & Length consumed by placing $w$ directly after $v$ \\
+	    \end{tabularx}
+	\end{table}
 	
 	\noindent \textbf{Variables:}
-	\begin{align*}
-		z_{v} &\quad \{0,1\} & \text{Is variant $v$ selected} \\
-		y_{v,w} &\quad \{0,1\} & \text{Is variant $v$ directly followed by variant $w$} \\
-		p_v &\quad \geq 0 & \text{Position of $v$ in the sequence (subtour elimination)}
-	\end{align*}
-	
+	\begin{table}[htbp]
+		\centering
+		\begin{tabularx}{\columnwidth}{@{}l l X@{}}
+			$z_{v}$ & $\{0,1\}$ & Is variant $v$ selected \\
+			$y_{v,w}$ & $\{0,1\}$ & Is variant $v$ directly followed by variant $w$ \\
+			$p_v$ & $\geq 0$ & Position of $v$ in the sequence (sub-tour elimination)
+		\end{tabularx}
+	\end{table}
+
 	\noindent \textbf{Sets:}
 	
 	Set $V_T$ containing all items except the split item, and $V$ containing all:
 	\[V_T = \{v^l_i, v^r_i : i \in T\}, \qquad V = V_T \cup \{0\}\]
 	
-	A is a set of allowed arcs ($v$ and $w$ are not of the same trapezoid):
-	\[A = \{(v,w) : v \in V_T,\ w \in V_T,\ \text{trap}(v) \neq \text{trap}(w)\} \cup \{(0,v) : v \in V_T\} \cup \{(v,0) : v \in V_T\}\]
-	
-	\noindent \textbf{Objective:}
-	
-	Maximize the dual prices:
+	$A$ is a set of allowed arcs ($v$ and $w$ are not of the same trapezoid):
 	\[
-	\max \sum_{i \in T} \pi_i \left( z_{v^l_i} + z_{v^r_i} \right)
+	\begin{aligned}
+		A ={}& \{(v,w) : v,w \in V_T,\ 
+		\text{trap}(v) \neq \text{trap}(w)\} \\
+		&\cup \{(0,v) : v \in V_T\} \\
+		&\cup \{(v,0) : v \in V_T\}
+	\end{aligned}
+	\]
+	\noindent \textbf{Objective:}
+		
+	The pricing problem maximizes the total dual contribution:
+	\[
+	\max \sum_{i \in T} \pi_i
+	\left( z_{v^l_i} + z_{v^r_i} \right)
 	\]
 	
 	\noindent \textbf{Constraints:}
@@ -176,90 +268,36 @@ right=1.5cm
 	p_w \;\geq\; p_v + 1 - M\,(1 - y_{v,w}) \qquad \forall (v,w) \in A,\ v,w \neq 0
 	\]
 	
-		
 	A pattern is added to the RMP when its reduced cost
-	$1 - \sum_i \pi_i (z_{v^l_i}+z_{v^r_i}) < 0$, with coefficient $a_i = z_{v^l_i} + z_{v^r_i}$.
-	If the pricing problem, solved to optimality, finds no such pattern, the current RMP solution is
-	optimal for the LP relaxation of the full master problem (with all feasible patterns).
+	$1 - \sum_i \pi_i (z_{v^l_i}+z_{v^r_i}) < 0$.
+	If the pricing problem, solved to optimality, finds no such pattern, the current RMP solution is optimal for the LP relaxation of the full master problem (with all feasible patterns).
 	Its value is then a lower bound on the number of bins.
 	
+	\section{Code Optimizations}
+	
+	Firstly, the constraint in the RMP treats all trapezoids as unique even if there are multiple of with the exact same characteristics. This might introduce a slowdown, because it increases the amount of constraints generated.
+	
+	This is solved by using a right hand side (rhs) value of $b_i$ instead of 1, which indicates how often trapezoid $i$ occurs in the set $T$.
+	
+	A second optimization comes from arc reduction for arcs between trapezoids that would not fit in a bin either way. We calculate $d_{vw}$ for each pair and check if $d_{vw} > W$ if so we do not generate an arc.
+	
+	Thirdly, if a trapezoid has near zero dual prices, do not add it in the pricing problem to begin with. This reduces constraints for a trapezoid that would be unlikely to end up in the new pattern anyhow.
+	
+	Lastly, because a trapezoid can occur multiple times in an instance, we can end up with a lot of symmetry. If trapezoid $i$ and $j$ have the same "parent", meaning same geometry, only one of them should be active. We can write this as follows:
+	
+	\[z^l_i + z^r_i \ge z^l_j + z^r_j \quad \forall i,j \in T\]
+	
+	where 
+	
+	\[parent[i] == parent[j]\]
+	
+	\section{Results}
+	
+	\section{Future Work}
 	
 	
-	
-	
-	
-	
-	
-	\iffalse
-		
-	\subsection{Integer Problem}
-	This is not in the scope of this project but I wanted to try and make a modelling of the problem without the 'column generation constraint'.
-	
-	\noindent\textbf{Parameters:}
-	
-	\begin{align*}
-		\beta     &\quad \text{list of bins } 1,\dots,n \\
-		\alpha    &\quad \text{list of trapezoids } 1,\dots,n \\
-		X_{ij}    &\quad \text{left length of trapezoid } i \text{ in bin } j \\
-		Y_{ij}    &\quad \text{right length of trapezoid } i \text{ in bin } j \\
-		C_{ij}    &\quad \text{base length of trapezoid } i \text{ in bin } j \\
-		W         &\quad \text{size of a bin} \\
-		m_j       &\quad \text{index of the last element in bin j}
-	\end{align*}
-	
-	\textit{(Assumption: one trapezoid per bin initially)}
-	
-	\noindent\textbf{Decision Variables:}
-	
-	\begin{align*}
-		x_{ij} &\in \{0,1\} && \text{trapezoid } i \text{ assigned to bin } j \\
-		s_j    &\in \{0,1\} && \text{bin } j \text{ is used} \\
-		z_{ij} &\in \{0,1\} && \text{flip trapezoid } i \text{ in bin } j
-	\end{align*}
-	
-	\noindent\textbf{Objective Function:}
-	
-	\begin{equation*}
-		\min \sum_{j=1}^{n} s_j \quad \text{(minimize number of used bins)}
-	\end{equation*}
-	
-	\noindent\textbf{Constraints:}
-	
-	Each trapezoid should be in exact one bin
-	
-	\begin{equation*}
-    	\sum_{j=1}^{n} x_{i,j} = 1 \qquad \forall\, i \in \alpha
-	\end{equation*}
-	
-	Trapezoids in a bin should fit
-		
-	\begin{equation*}
-		\sum_{i=1}^{m_j} C_{i,j} + \sum_{i=1}^{m_j - 1} \max(LHS_{i,j},\, RHS_{i+1,j}) 
-		= W - LHS_{1,j} - RHS_{m_j,j}
-		\qquad \forall\, j \in \beta
-	\end{equation*}
-	
-	\begin{align*}
-		LHS_{i,j} &= Y_{i,j}(1 - z_{i,j}) + X_{i,j}z_{i,j} \\
-		RHS_{i,j} &= X_{i,j}(1 - z_{i,j}) + Y_{i,j}z_{i,j} \\
-	\end{align*}
-	
-	Linking $x_{i,j}$ with $s_{i,j}$
-		
-	\begin{equation*}
-		\sum_{i=1}^{m_j} x_{i,j} \le m_j \cdot s_j 
-		\qquad \forall\, j \in \beta
-	\end{equation*}
-	
-	\begin{equation*}
-		\sum_{i=1}^{m_j} x_{i,j} \ge s_j 
-		\qquad \forall\, j \in \beta
-	\end{equation*}
-	
-	\fi
-	
-	%%\nocite{*}
-	%%\printbibliography[heading=none]
+	\nocite{*}
+	\printbibliography
 	
 	
 \end{document}

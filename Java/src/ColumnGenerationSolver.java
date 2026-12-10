@@ -206,7 +206,7 @@ public final class ColumnGenerationSolver implements AutoCloseable {
             }
             model.setObjective(objective, GRB.MAXIMIZE);
 
-            // TODO: what is this constraint
+            // Symmetry breaking constraint
             for (int i = 0; i < n - 1; i++) {
                 if (parent[i] == parent[i + 1]) {
                     GRBLinExpr lhs = new GRBLinExpr();

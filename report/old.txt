@@ -1,0 +1,67 @@
+\iffalse
+		
+	\subsection{Integer Problem}
+	This is not in the scope of this project but I wanted to try and make a modelling of the problem without the 'column generation constraint'.
+	
+	\noindent\textbf{Parameters:}
+	
+	\begin{align*}
+		\beta     &\quad \text{list of bins } 1,\dots,n \\
+		\alpha    &\quad \text{list of trapezoids } 1,\dots,n \\
+		X_{ij}    &\quad \text{left length of trapezoid } i \text{ in bin } j \\
+		Y_{ij}    &\quad \text{right length of trapezoid } i \text{ in bin } j \\
+		C_{ij}    &\quad \text{base length of trapezoid } i \text{ in bin } j \\
+		W         &\quad \text{size of a bin} \\
+		m_j       &\quad \text{index of the last element in bin j}
+	\end{align*}
+	
+	\textit{(Assumption: one trapezoid per bin initially)}
+	
+	\noindent\textbf{Decision Variables:}
+	
+	\begin{align*}
+		x_{ij} &\in \{0,1\} && \text{trapezoid } i \text{ assigned to bin } j \\
+		s_j    &\in \{0,1\} && \text{bin } j \text{ is used} \\
+		z_{ij} &\in \{0,1\} && \text{flip trapezoid } i \text{ in bin } j
+	\end{align*}
+	
+	\noindent\textbf{Objective Function:}
+	
+	\begin{equation*}
+		\min \sum_{j=1}^{n} s_j \quad \text{(minimize number of used bins)}
+	\end{equation*}
+	
+	\noindent\textbf{Constraints:}
+	
+	Each trapezoid should be in exact one bin
+	
+	\begin{equation*}
+    	\sum_{j=1}^{n} x_{i,j} = 1 \qquad \forall\, i \in \alpha
+	\end{equation*}
+	
+	Trapezoids in a bin should fit
+		
+	\begin{equation*}
+		\sum_{i=1}^{m_j} C_{i,j} + \sum_{i=1}^{m_j - 1} \max(LHS_{i,j},\, RHS_{i+1,j}) 
+		= W - LHS_{1,j} - RHS_{m_j,j}
+		\qquad \forall\, j \in \beta
+	\end{equation*}
+	
+	\begin{align*}
+		LHS_{i,j} &= Y_{i,j}(1 - z_{i,j}) + X_{i,j}z_{i,j} \\
+		RHS_{i,j} &= X_{i,j}(1 - z_{i,j}) + Y_{i,j}z_{i,j} \\
+	\end{align*}
+	
+	Linking $x_{i,j}$ with $s_{i,j}$
+		
+	\begin{equation*}
+		\sum_{i=1}^{m_j} x_{i,j} \le m_j \cdot s_j 
+		\qquad \forall\, j \in \beta
+	\end{equation*}
+	
+	\begin{equation*}
+		\sum_{i=1}^{m_j} x_{i,j} \ge s_j 
+		\qquad \forall\, j \in \beta
+	\end{equation*}
+	
+	\fi
