@@ -4,7 +4,9 @@ import java.util.*;
 /** Column-generation pricing and restricted-master implementation of the Python main.py model. */
 public final class ColumnGenerationSolver implements AutoCloseable {
     private static final double EPS = 1e-6;
-    private static final int PATTERN_POOL_SIZE = 1;
+    private static final int PATTERN_POOL_SIZE = 3;
+    private static final boolean PRICE_AND_BRANCH = false; // true: no diving, Gurobi solves the RMP as an integer program
+    private List<Pattern> integerSolution = new ArrayList<>();
     private final GRBEnv env;
     private final int binWidth;
 
@@ -372,6 +374,23 @@ public final class ColumnGenerationSolver implements AutoCloseable {
                 }
                 System.out.printf("Added %d pattern(s), total %d%n", result.patterns().size(), allPatterns.size());
             }
+            if (PRICE_AND_BRANCH) {
+                // Columns are generated on the LP relaxation (duals are needed), then the RMP is made integer
+                for (GRBVar var : master.variables)
+                    var.set(GRB.CharAttr.VType, GRB.INTEGER);
+                master.model.optimize();
+
+                if (master.model.get(GRB.IntAttr.SolCount) == 0)
+                    throw new GRBException("Integer restricted master found no solution");
+
+                integerSolution = new ArrayList<>();
+                for (int k = 0; k < allPatterns.size(); k++) {
+                    int times = (int) Math.round(master.variables.get(k).get(GRB.DoubleAttr.X));
+                    for (int c = 0; c < times; c++)
+                        integerSolution.add(allPatterns.get(k));
+                }
+                return null;
+            }
             int best = -1;
             double bestValue = -1;
             Set<Integer> currentIds = new HashSet<>();
@@ -379,10 +398,11 @@ public final class ColumnGenerationSolver implements AutoCloseable {
             for (Trapezoid t : trapezoids)
                 currentIds.add(t.getId());
 
+            // Find the best pattern to return to the diving heuristic
             for (int k = 0; k < allPatterns.size(); k++) {
-                // TODO: what does relevant mean
+                // A pattern is relevant if it contains at least one trapezoid whose type is still in trapezoids
                 boolean relevant = allPatterns.get(k).items().stream().anyMatch(i -> currentIds.contains(i.trapezoid().getId()));
-                double value = master.variables.get(k).get(GRB.DoubleAttr.X);
+                double value = master.variables.get(k).get(GRB.DoubleAttr.X); // How often this pattern is used in the RMP
 
                 if (relevant && value > bestValue) {
                     best = k;
@@ -395,6 +415,7 @@ public final class ColumnGenerationSolver implements AutoCloseable {
             patterns.clear();
             patterns.addAll(allPatterns);
 
+            // Return the most used pattern
             return allPatterns.get(best);
         }
     }
@@ -409,19 +430,24 @@ public final class ColumnGenerationSolver implements AutoCloseable {
 
         List<Pattern> solution = new ArrayList<>();
         long start = System.nanoTime();
-        while (!remainingTypes.isEmpty()) {
-            System.out.println("##########################################################");
-            Pattern chosen = generateColumns(remainingTypes, patterns, remaining);
+        if (PRICE_AND_BRANCH) {
+            generateColumns(remainingTypes, patterns, remaining); // one CG run + integer RMP
+            solution.addAll(integerSolution);
+        } else {
+            while (!remainingTypes.isEmpty()) {
+                System.out.println("##########################################################");
+                Pattern chosen = generateColumns(remainingTypes, patterns, remaining);
 
-            Map<Integer, Integer> used = new HashMap<>();
-            for (Pattern.Item item : chosen.items())
-                used.merge(item.trapezoid().getId(), 1, Integer::sum);
+                Map<Integer, Integer> used = new HashMap<>();
+                for (Pattern.Item item : chosen.items())
+                    used.merge(item.trapezoid().getId(), 1, Integer::sum);
 
-            for (Map.Entry<Integer, Integer> e : used.entrySet())
-                remaining.put(e.getKey(), Math.max(0, remaining.get(e.getKey()) - e.getValue()));
+                for (Map.Entry<Integer, Integer> e : used.entrySet())
+                    remaining.put(e.getKey(), Math.max(0, remaining.get(e.getKey()) - e.getValue()));
 
-            remainingTypes.removeIf(t -> remaining.get(t.getId()) <= 0);
-            solution.add(chosen); // Diving heuristic?
+                remainingTypes.removeIf(t -> remaining.get(t.getId()) <= 0);
+                solution.add(chosen); // Diving heuristic
+            }
         }
         System.out.printf("Duration = %.2f s%n", (System.nanoTime() - start) / 1e9);
         System.out.println("Dive solution uses " + solution.size() + " bins");

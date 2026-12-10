@@ -5,12 +5,14 @@
 \usepackage{csquotes}
 \usepackage{fancyhdr}
 \usepackage[version=4]{mhchem}
+\usepackage{threeparttable}
 \usepackage{tabularx}
 \usepackage{booktabs}
 \usepackage{diagbox}
 \usepackage{multirow}
 \usepackage{listings}
 \usepackage{comment}
+\usepackage{hyperref}
 \usepackage{balance}
 \usepackage{xcolor}
 \usepackage{svg}
@@ -20,9 +22,11 @@
 \usepackage{glossaries}
 \usepackage{placeins}
 \usepackage{stfloats}
+\usepackage{caption}
 \usepackage{microtype}
 \PassOptionsToPackage{hyphens}{url} 
 \usepackage{xurl}
+\usepackage{titlesec}
 \usepackage[
 backend=biber,
 style=ieee,
@@ -42,9 +46,30 @@ left=1.5cm,
 right=1.5cm
 ]{geometry}
 
+\captionsetup{font=small, labelfont=bf, skip=4pt}
+\setlength{\tabcolsep}{4pt}
+
 \makeglossaries
 
 \addbibresource{./references.bib}
+
+\widowpenalty=10000
+\clubpenalty=10000
+\displaywidowpenalty=10000
+
+\makeatletter
+\g@addto@macro\normalsize{%
+	\setlength\abovedisplayskip{3pt plus 2pt minus 2pt}%
+	\setlength\belowdisplayskip{3pt plus 2pt minus 2pt}%
+	\setlength\abovedisplayshortskip{0pt plus 2pt}%
+	\setlength\belowdisplayshortskip{2pt plus 2pt}%
+}
+\makeatother
+
+% \titlespacing*{<command>}{<left>}{<before>}{<after>}
+\titlespacing*{\section}{0pt}{10pt plus 2pt minus 3pt}{4pt plus 1pt}
+\titlespacing*{\subsection}{0pt}{8pt plus 2pt minus 2pt}{3pt plus 1pt}
+\titlespacing*{\subsubsection}{0pt}{6pt plus 2pt minus 2pt}{2pt plus 1pt}
 
 \linespread{1.2}
 \setlength{\parskip}{4pt}
@@ -85,7 +110,7 @@ right=1.5cm
 	
 	The fundamental problem is a bin packing problem which is solved using column generation, column generation uses a Reduced Master Problem (RMP) and a pricing problem to efficiently solve this problem.
 	
-	Gurobi would use a Branch-and-Cut method by default if I'd give this fundamental model (explained in TODO) as input.
+	Gurobi does not automatically perform Branch-and-Price, so as an approximation Price-and-Branch is used. The IP model is first solved as a LP relaxation and then run through an IP version once converged. The reason this is done, is because the LP model should returns fractional dual prices for the pricing problem. A restriction on the pattern generation would happen if the IP is ran directly.
 	
 	\begin{figure}[htbp]
 		\centering
@@ -146,28 +171,36 @@ right=1.5cm
 		\label{fig:transitions}
 	\end{figure}
 	
-	The problem with Branch-and-Cut is, this might be slow, so we can try to implement a heuristic (see figure 1), a diving heuristic, this could improve the speed of the program but might not reach optimality (explained in diving heuristic). In order to use such a heuristic we have to transform our RMP to a LP relaxation problem and thus remove our constraint that implies integer solution. The heuristic will ensure an integer solution when finished.
+	The problem with Price-and-Branch is, this might be slow, so we can try to implement a heuristic (see figure 1), a diving heuristic, this could improve the speed of the program but might not reach optimality (explained in diving heuristic). In order to use such a heuristic we have to transform our RMP to a LP relaxation problem and thus remove our constraint that implies integer solution. The heuristic will ensure an integer solution when finished.
 	
 	There are multiple code optimization we can use implement (see code optimizations), this encompasses: adding multiple columns during pricing, symmetry breaking and some other nifty optimizations.
 	
 	In results a comparison will be made between following compositions:
 	\begin{itemize}[nosep]
-		\item Branch-and-Cut vs Diving Heuristic (single column pricing)
+		\item Price-and-Branch vs Diving Heuristic (single column pricing)
 		\item Diving Heuristic (multiple column pricing) vs Diving Heuristic (single column pricing)
 	\end{itemize}
 	
 	\section{Diving Heuristic}
+	
+	Diving iteratively calls the LP relaxation of the column generations. The LP model uses the patterns of previous runs and the remaining trapezoids that still need a pattern.
+	
+	Once the LP model converged, the diving heuristic takes out the "best" pattern and adds it to the final solution. A pattern can be labelled as "best" once it has been chosen by the LP model most frequently.
+	
+	Once all trapezoids have been assigned a pattern, the diving heuristic is finished and a good approximation is returned.
+	
+	Since diving uses previously generated patterns as input for the LP model, subsequent diving iterations are relatively fast.
 	
 	\section{Column Generation}
 	The idea is to generate patterns (columns) that pack trapezoids into a bin. New patterns are produced from the dual prices of the current restricted master problem, by searching for columns with negative reduced cost.
 	
 	We begin with an RMP holding a small initial set of patterns, currently a first fit approach is being used.
 	
-	We solve the LP relaxation of the RMP, then solve the pricing subproblem for columns of negative reduced cost. If any exist, we add them and repeat; when none exists, the solution is optimal for the full LP relaxation. In the TODO section results a comparison will be made what happens for returning more than one column during pricing.
+	We solve the LP relaxation of the RMP, then solve the pricing subproblem for columns of negative reduced cost. If any exist, we add them and repeat; when none exists, the solution is optimal for the full LP relaxation. In section~\ref{sec:results} a comparison will be made what happens for returning more than one column during pricing.
 	
 	The width of the bins is 4200mm, this was suggested in \cite{lewis2016pack}.
 	
-	\noindent \textbf{Trapezoids:} 
+	\subsubsection*{Trapezoids} 
 	
 	\begin{align*}
 			T &\quad \{t_1, t_2, ...\} &\quad \text{A set of trapezoids}\\
@@ -175,7 +208,7 @@ right=1.5cm
 			W &\quad &\quad \text{Length of a bin}
 	\end{align*}
 
-	\noindent \textbf{Parameters:}
+	\subsubsection*{Parameters}
 	
 	Each trapezoid should have correct dimensions
 	
@@ -189,17 +222,17 @@ right=1.5cm
 	Let $K$ be the set of patterns generated so far, and $a_{ik} \in \{0,1\}$ indicate whether trapezoid $i$ is in pattern $k$
 	(e.g.\ $k=1$ with $t_1+t_2+t_3$ has $a_{1,1}=a_{2,1}=a_{3,1}=1$).
 	
-	\noindent \textbf{Objective function:}
+	\subsubsection*{Objective function}
 	\[\min \sum_{k \in K} x_k \qquad x_k \ge 0 \]
 	
-	\noindent \textbf{Constraints:}
+	\subsubsection*{Constraints}
 	\[\sum_{k \in K} a_{ik}\, x_k \;\ge\; 1 \qquad \forall i \in T \]
 	
 	\subsection{Pricing problem}
 	The pricing problem focusses on finding a column/pattern that generates the biggest reduced cost based on the dual prices of the RMP ($\pi_i$).
 	
-	\noindent \textbf{Parameters:}
-	\begin{table}[htbp]
+	\subsubsection*{Parameters}
+	\begin{table}[H]
 		\centering
 		\begin{tabularx}{\columnwidth}{@{}l l X@{}}
 			$t_i$ & $\{v^l_i,\, v^r_i\}$ &Two variants of $t_i$: $v^l_i$ is unflipped ($l=X_i$, $r=Y_i$), $v^r_i$ is flipped ($l=Y_i$, $r=X_i$) \\
@@ -208,8 +241,8 @@ right=1.5cm
 	    \end{tabularx}
 	\end{table}
 	
-	\noindent \textbf{Variables:}
-	\begin{table}[htbp]
+	\subsubsection*{Variables}
+	\begin{table}[H]
 		\centering
 		\begin{tabularx}{\columnwidth}{@{}l l X@{}}
 			$z_{v}$ & $\{0,1\}$ & Is variant $v$ selected \\
@@ -218,7 +251,7 @@ right=1.5cm
 		\end{tabularx}
 	\end{table}
 
-	\noindent \textbf{Sets:}
+	\subsubsection*{Sets}
 	
 	Set $V_T$ containing all items except the split item, and $V$ containing all:
 	\[V_T = \{v^l_i, v^r_i : i \in T\}, \qquad V = V_T \cup \{0\}\]
@@ -232,7 +265,7 @@ right=1.5cm
 		&\cup \{(v,0) : v \in V_T\}
 	\end{aligned}
 	\]
-	\noindent \textbf{Objective:}
+	\subsubsection*{Objective}
 		
 	The pricing problem maximizes the total dual contribution:
 	\[
@@ -240,7 +273,7 @@ right=1.5cm
 	\left( z_{v^l_i} + z_{v^r_i} \right)
 	\]
 	
-	\noindent \textbf{Constraints:}
+	\subsubsection*{Constraints}
 	
 	Only one variant or none at all:
 	\[z_{v^l_i} + z_{v^r_i} \leq 1 \qquad \forall i \in T \]
@@ -285,16 +318,104 @@ right=1.5cm
 	
 	Lastly, because a trapezoid can occur multiple times in an instance, we can end up with a lot of symmetry. If trapezoid $i$ and $j$ have the same "parent", meaning same geometry, only one of them should be active. We can write this as follows:
 	
-	\[z^l_i + z^r_i \ge z^l_j + z^r_j \quad \forall i,j \in T\]
-	
-	where 
-	
-	\[parent[i] == parent[j]\]
-	
+	\[
+	z^l_i + z^r_i \ge z^l_j + z^r_j
+	\qquad
+	\forall i,j \in T:
+	\begin{cases}
+		\operatorname{parent}(i)=\operatorname{parent}(j),\\
+		i<j.
+	\end{cases}
+	\]
+
 	\section{Results}
+	\label{sec:results}
+	
+	A few comparisons will be made between using Price-and-Branch and Diving Heuristic, as well as between single and multiple column pricing. These tests will be executed on two random instances from the paper of  \textcite{lewis2016pack}. For the multiple column measurement a value of 3 column is chosen.
+	
+	Tests were run on the hardware shown in \autoref{tab:hardware}.
+	
+	The values used are point-in-time measurements, averages would be more accurate, but since it already takes 10 minutes to solve one instance, averages would take a long time. These runtime values will differ for other machines anyhow, while the other metrics won't.
+	
+	\begin{table}[!htbp]
+		\centering
+		\caption{Hardware and software specifications}
+		\label{tab:hardware}
+		\small
+		\begin{tabularx}{\columnwidth}{@{}lX@{}}
+			\toprule
+			Component & Specification \\
+			\midrule
+			CPU & Intel Core i7-1355U (10 cores, 12 threads) \\
+			RAM & 32 GB \\
+			GPU & Intel Iris Xe Graphics \\
+			Operating System & Fedora Linux 45 \\
+			Kernel & Linux 7.3.6 \\
+			\bottomrule
+		\end{tabularx}
+	\end{table}
+	
+	\subsection{Instance a11021\_01}
+	The fastest algorithm is the Single Column Diving Heuristic for which it roughly takes 10 minutes to solve this instance. For both the Price-and-Branch and the Multiple Column Diving Heuristic roughly an extra minute of runtime is added. This can be seen in \autoref{tab:results-a}.
+	
+	Multiple Column Diving clearly generates more columns than the other two algorithms, while both taking the longest to solve. It's clear that this algorithm generates a lot of useless columns and is thus not very efficient. 
+	
+	The branch and price method generated the least amount of columns while only taking a little bit longer to solve than the diving heuristic. I would have assumed both heuristics to have similar runtimes, this deviation can be due to the point-in-time measurements.
+	
+	The fact that diving generates more columns is normal, since it runs the column generation more often than the Price-and-Branch algorithm.
+	
+	\begin{table}[H]
+		\centering
+		\caption{Results for instance a11021\_01}
+		\label{tab:results-a}
+		\small
+		\begin{tabular*}{\columnwidth}{@{}l@{\extracolsep{\fill}}rrr@{}}
+			\toprule
+			& & \multicolumn{2}{c}{Diving Heuristic} \\
+			\cmidrule(l){3-4}
+			Metric & Price-and-Branch & Single & Multiple \\
+			\midrule
+			Runtime (s) & 648.41 & 598.48 & 660.62 \\
+			Columns     & 408    & 448    & 569    \\
+			Feasible    & Yes    & Yes    & Yes    \\
+			Bins        & 46     & 46     & 46     \\
+			\bottomrule
+		\end{tabular*}
+	\end{table}
+	
+	\subsection{Instance r12122\_10}
+	
+	For this instance the Price-and-Branch algorithm somehow performed way better than the other two. The Multiple Column Pricing managed to fit all trapezoids 40 bins, took longest to solve and generated 151 columns. Again it seems that multiple column generation during pricing is not very effective. 
+	
+	This can be seen in \autoref{tab:results-r} .
+	
+	\begin{table}[H]
+		\centering
+		\caption{Results for instance r12122\_10}
+		\label{tab:results-r}
+		\small
+		\begin{tabular*}{\columnwidth}{@{}l@{\extracolsep{\fill}}rrr@{}}
+			\toprule
+			& & \multicolumn{2}{c}{Diving Heuristic} \\
+			\cmidrule(l){3-4}
+			Metric & Price-and-Branch & Single & Multiple \\
+			\midrule
+			Runtime (s) & 160.46 & 402.98 & 463.17 \\
+			Columns     & 121    & 124    & 151    \\
+			Feasible    & Yes    & Yes    & Yes    \\
+			Bins        & 38     & 38     & 40     \\
+			\bottomrule
+		\end{tabular*}
+	\end{table}
 	
 	\section{Future Work}
+	The computation times reached in this report are quite literally terrible. There are some things that I have not tried that might improve computation time or ensure optimality.
 	
+	First, a revision should happen for the pricing model, since this is clearly the part that takes longest to solve.
+	
+	Secondly, the pricing could be solved using ideas presented in \textcite{lewis2025exact} to improve performance.
+	
+	Lastly, the Price-and-Branch method used at the moment is a heuristic, it determines integer solutions on the columns generated by the LP relaxation. The solution is integer but not necessarily optimal, if optimality should be ensured, true branching should be implemented. This would allow columns to be generated in each node of the Branch-and-Bound tree, which is not the case at the moment. 
 	
 	\nocite{*}
 	\printbibliography
