@@ -14,6 +14,7 @@
 \usepackage{comment}
 \usepackage{hyperref}
 \usepackage{balance}
+\usepackage{soul}
 \usepackage{xcolor}
 \usepackage{svg}
 \usepackage{float}
@@ -45,6 +46,8 @@ bottom=2.4cm,
 left=1.5cm, 
 right=1.5cm
 ]{geometry}
+
+\newcommand{\todo}[1]{\hl{#1}}
 
 \captionsetup{font=small, labelfont=bf, skip=4pt}
 \setlength{\tabcolsep}{4pt}
@@ -89,8 +92,6 @@ right=1.5cm
 \title{Multiple Bin Packing of Trapezoids using Column Generation}
 \author{Anthony Tacquet (MEIinf)}
 \date{December 2026}
-
-
 
 \begin{document}
 	% --- Title page (no headers/footers) ---
@@ -434,6 +435,8 @@ right=1.5cm
 	\end{table}
 	
 	I would have expected Price-and-Branch to produce a solution requiring more bins than the Diving Heuristic.
+	
+	\todo{Time comparison, between the RMP and the pricing problem}
 	
 	\section{Future Work}
 	The computation times reached in this report are quite literally terrible. There are some things that I have not tried that might improve computation time or ensure optimality.
