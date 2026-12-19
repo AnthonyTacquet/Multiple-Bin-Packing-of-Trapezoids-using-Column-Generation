@@ -4,11 +4,13 @@ import java.util.*;
 /** Column-generation pricing and restricted-master implementation of the Python main.py model. */
 public final class ColumnGenerationSolver implements AutoCloseable {
     private static final double EPS = 1e-6;
-    private static final int PATTERN_POOL_SIZE = 3;
-    private static final boolean PRICE_AND_BRANCH = false; // true: no diving, Gurobi solves the RMP as an integer program
+    private static final int PATTERN_POOL_SIZE = 1;
+    private static final boolean PRICE_AND_BRANCH = true; // true: no diving, Gurobi solves the RMP as an integer program
     private List<Pattern> integerSolution = new ArrayList<>();
     private final GRBEnv env;
     private final int binWidth;
+    private long rmpNanos = 0;
+    private long pricingNanos = 0;
 
     public ColumnGenerationSolver(int binWidth) throws GRBException {
         this.binWidth = binWidth;
@@ -283,7 +285,9 @@ public final class ColumnGenerationSolver implements AutoCloseable {
                         "Pricing: n=%d, arcs=%d, active=%d%n",
                         n, arcs.size(), active.size()
                 );
+                long pricingStart = System.nanoTime();
                 model.optimize();
+                pricingNanos += System.nanoTime() - pricingStart;
 
                 int status = model.get(GRB.IntAttr.Status);
                 int solutions = model.get(GRB.IntAttr.SolCount);
@@ -342,6 +346,11 @@ public final class ColumnGenerationSolver implements AutoCloseable {
         }
     }
 
+    private static String formatDuration(long nanos) {
+        double seconds = nanos / 1e9;
+        return String.format("%.2f s (%.2f min)", seconds, seconds / 60.0);
+    }
+
     private static GRBLinExpr sum(List<GRBVar> vars) {
         GRBLinExpr expr = new GRBLinExpr();
         for (GRBVar var : vars)
@@ -353,7 +362,9 @@ public final class ColumnGenerationSolver implements AutoCloseable {
         List<Pattern> allPatterns = new ArrayList<>(patterns);
         try (Master master = new Master(env, trapezoids, allPatterns, remaining)) {
             while (true) {
+                long rmpStart = System.nanoTime();
                 master.model.optimize();
+                rmpNanos += System.nanoTime() - rmpStart;
                 int status = master.model.get(GRB.IntAttr.Status);
                 if (status != GRB.OPTIMAL)
                     throw new GRBException("Restricted master failed with status " + status);
@@ -378,7 +389,9 @@ public final class ColumnGenerationSolver implements AutoCloseable {
                 // Columns are generated on the LP relaxation (duals are needed), then the RMP is made integer
                 for (GRBVar var : master.variables)
                     var.set(GRB.CharAttr.VType, GRB.INTEGER);
+                long rmpStart = System.nanoTime();
                 master.model.optimize();
+                rmpNanos += System.nanoTime() - rmpStart;
 
                 if (master.model.get(GRB.IntAttr.SolCount) == 0)
                     throw new GRBException("Integer restricted master found no solution");
@@ -449,7 +462,11 @@ public final class ColumnGenerationSolver implements AutoCloseable {
                 solution.add(chosen); // Diving heuristic
             }
         }
-        System.out.printf("Duration = %.2f s%n", (System.nanoTime() - start) / 1e9);
+        long elapsed = System.nanoTime() - start;
+        System.out.printf("Total Duration = %.2f s (%.2f min)%n", elapsed / 1e9, elapsed / 1e9 / 60.0);
+        System.out.printf("RMP time       = %s (%.2f%%)%n", formatDuration(rmpNanos), 100.0 * rmpNanos / elapsed);
+        System.out.printf("Pricing time   = %s (%.2f%%)%n", formatDuration(pricingNanos), 100.0 * pricingNanos / elapsed);
+        System.out.printf("Other time     = %s (%.2f%%)%n", formatDuration(elapsed - rmpNanos - pricingNanos), 100.0 * (elapsed - rmpNanos - pricingNanos) / elapsed);
         System.out.println("Dive solution uses " + solution.size() + " bins");
         for (int i = 0; i < solution.size(); i++) {
             System.out.printf("Bin %d: ", i + 1);

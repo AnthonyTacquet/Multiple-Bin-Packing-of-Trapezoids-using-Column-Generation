@@ -49,6 +49,19 @@ right=1.5cm
 
 \newcommand{\todo}[1]{\hl{#1}}
 
+\renewcommand{\thesection}{\Roman{section}}
+\renewcommand{\thesubsection}{\thesection.\arabic{subsection}}
+
+% --- Centered headings ---
+\titleformat{\section}
+{\normalfont\Large\bfseries\filcenter}{\thesection}{1em}{}
+\titleformat{\subsection}
+{\normalfont\large\bfseries\filcenter}{\thesubsection}{1em}{}
+
+\titlespacing*{\section}{0pt}{3.0ex}{0.5ex}
+\titlespacing*{\subsection}{0pt}{1.5ex}{0.5ex}
+\titlespacing*{\subsubsection}{0pt}{1.0ex}{0.5ex}
+
 \captionsetup{font=small, labelfont=bf, skip=4pt}
 \setlength{\tabcolsep}{4pt}
 
@@ -435,8 +448,36 @@ right=1.5cm
 	\end{table}
 	
 	I would have expected Price-and-Branch to produce a solution requiring more bins than the Diving Heuristic.
+		
+	\section{Optimization}
 	
 	\todo{Time comparison, between the RMP and the pricing problem}
+	
+	From \autoref{tab:time-spread} it's clear that my pricing model is the performance bottleneck. 
+	
+	$\approx$ 98\% of the time is spend on solving the pricing (for r12122\_10).
+	
+	$\approx$ 97\% of the time is spend on solving the pricing (for a11021\_01)
+	
+	Somehow other parts of the code do take a significant amount of the time. I suppose this is mainly due to the preprocessing steps taking for generating arcs and other related objects for the solver.
+	
+	\begin{table}[H]
+		\centering
+		\caption{Time spread in seconds}
+		\label{tab:time-spread}
+		\small
+		\begin{tabular*}{\columnwidth}{@{}l@{\extracolsep{\fill}}rr@{}}
+			\toprule
+			Time metrics & r12122\_10 & a11021\_01 \\
+			\midrule
+			RMP     & 0.06     & 0.38      \\
+			Pricing & 177.91   & 565.62    \\
+			Other   & 3.78     & 15.33     \\
+			\midrule
+			Total & 181.75 & 581.34 \\
+			\bottomrule
+		\end{tabular*}
+	\end{table}
 	
 	\section{Future Work}
 	The computation times reached in this report are quite literally terrible. There are some things that I have not tried that might improve computation time or ensure optimality.
