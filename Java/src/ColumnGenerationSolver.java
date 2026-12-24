@@ -385,6 +385,10 @@ public final class ColumnGenerationSolver implements AutoCloseable {
                 }
                 System.out.printf("Added %d pattern(s), total %d%n", result.patterns().size(), allPatterns.size());
             }
+            double lpRelaxation = master.model.get(GRB.DoubleAttr.ObjVal);
+            System.out.printf(
+                    "LP relaxation converged: %.2f bins required -> integer lower bound = %.0f bins%n",
+                    lpRelaxation, Math.ceil(lpRelaxation - EPS));
             if (PRICE_AND_BRANCH) {
                 // Columns are generated on the LP relaxation (duals are needed), then the RMP is made integer
                 for (GRBVar var : master.variables)
