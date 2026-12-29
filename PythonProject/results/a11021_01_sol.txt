@@ -1,7 +1,0 @@
-Diving + Multiple Pattern
-
-Set parameter BestObjStop to value 1.000001
-Set parameter BestBdStop to value 1.000001
-Set parameter TimeLimit to value 120
-Duration = 1870.32 s
-Dive solution uses 46 bins
